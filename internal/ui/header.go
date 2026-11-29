@@ -51,8 +51,9 @@ type Header struct {
 	statusAt image.Rectangle   // where Status was drawn
 	themeAt  image.Rectangle   // where Theme was drawn
 	// tipBlocked keeps the tip down after a disabled frame until the
-	// pointer is seen off the toggle: a disabled frame hears no leave,
-	// so Theme may still read as hovered once the pointer has gone.
+	// pointer is seen off the toggle or pressing it: a disabled frame
+	// hears no leave, so Theme may still read as hovered once the
+	// pointer has gone.
 	tipBlocked bool
 	tipSince   time.Time       // when the tip went up
 	tipText    string          // what the tip said then
@@ -227,6 +228,9 @@ const TipFor = 5 * time.Second
 // Layout, in the same frame.
 func (h *Header) LayoutTip(gtx layout.Context, th *theme.Theme) {
 	h.tipAt = image.Rectangle{}
+	if gtx.Enabled() && h.Theme.Clickable.Pressed() {
+		h.tipBlocked = false // a press is heard, so the pointer is there
+	}
 	switch {
 	case !gtx.Enabled():
 		h.tipBlocked = true

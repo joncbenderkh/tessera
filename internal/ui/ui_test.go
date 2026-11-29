@@ -190,6 +190,25 @@ func TestHeaderThemeTip(t *testing.T) {
 	if !h.tipAt.Empty() {
 		t.Errorf("a tip at %v after the dialog closed, the pointer elsewhere", h.tipAt)
 	}
+
+	// With the pointer still on the toggle after a dialog, a click on it
+	// shows it is there: the tip comes back for the next theme.
+	at := f32.Pt(float32(c.X), float32(c.Y))
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at})
+	frame()
+	disabled()
+	frame()
+	if !h.tipAt.Empty() {
+		t.Fatalf("a tip at %v right after the dialog closed", h.tipAt)
+	}
+	r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+	frame()
+	r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at})
+	h.NextTheme = "paper"
+	frame()
+	if h.tipAt.Empty() {
+		t.Errorf("no tip for %q after a click on the toggle", h.Theme.Description)
+	}
 }
 
 func TestButtonFitsLargeText(t *testing.T) {
