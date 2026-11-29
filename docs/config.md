@@ -22,8 +22,11 @@ kept, and leaves the file alone if it cannot read it or it changes
 during the save. If `config.yaml` is a symlink to a file, as with a
 dotfiles manager, tessera writes the file it points to and keeps the
 link; if that file's directory is read-only, as in the Nix store, the
-change is reported as not saved, and a theme lasts only until tessera
-restarts. A layout change that is not saved, there or because the file
+change is reported as not saved. A theme that is not saved, for this
+or any other reason, gives way to the theme tessera last loaded from
+the file (if the file is not watched, the one it started with), and
+the window says so; with a read-only file, set `theme` where the file is
+made. A layout change that is not saved, there or because the file
 changed during the save, lasts only until the file changes again, as
 it does when tessera saves the next layout change; if the file is not
 watched, until tessera restarts.
@@ -132,7 +135,7 @@ themes:
 
 | Token | Used for |
 |---|---|
-| `bg` | The window's background. |
+| `bg` | The window's background, text fields, and the text on filled buttons and toasts. |
 | `surface` | Tiles, dialogs, menus, and the header. |
 | `fg` | Text. |
 | `muted` | Secondary text, such as captions and units. |
@@ -140,7 +143,7 @@ themes:
 | `accent` | Focus rings, highlights, and accent-toned text. |
 | `ok`, `warn`, `error` | Text and marks in those tones, such as a panel's status. |
 | `hover` | The background of a button, or a table or list row, under the pointer. |
-| `inset` | Sunken areas: the Logs text, the Configure dialog's groups, and a tile's plugin details. |
+| `inset` | Sunken areas: the Logs text, the Configure dialog's groups, a tile's plugin details, and the theme toggle's tip. |
 
 A colour is CSS hex, `#rgb` or `#rrggbb`, or `oklch(L C H)`: lightness
 from 0 to 1 (or 0% to 100%), chroma from 0 to 1, and hue in degrees, as in
@@ -148,10 +151,15 @@ from 0 to 1 (or 0% to 100%), chroma from 0 to 1, and hue in degrees, as in
 channel by channel, which can differ from a browser's gamut mapping:
 there `oklch(0% 1 270)` is black, here a violet.
 This is a subset of CSS: `oklch` is written in lowercase, chroma takes
-no `%`, hue takes no unit such as `deg`, and there is no alpha.
+no `%`, hue takes no unit such as `deg`, numbers are plain decimals
+(no exponent such as `1e2`, no `none`), and there is no alpha.
 Separate oklch's values with spaces, not commas. In `theme` and
 `themes`, no key or value may carry a YAML tag other than `!!str`,
-written that way (not as `!<tag:yaml.org,2002:str>`).
+written that way (not as `!<tag:yaml.org,2002:str>`). Names are
+read as written, except that a plain `null`, `Null`, `NULL` or `~`,
+or no value, is null: quote the theme name `'null'` wherever it
+appears, since `theme: null` means the default theme. `theme: True` names no theme,
+since names are lowercase.
 Quote hex colours: `#` starts a YAML comment, so `bg: #1e1e2e` leaves
 `bg` empty, which is an error.
 
