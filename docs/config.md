@@ -144,9 +144,14 @@ themes:
 
 A colour is CSS hex, `#rgb` or `#rrggbb`, or `oklch(L C H)`: lightness
 from 0 to 1 (or 0% to 100%), chroma from 0 to 1, and hue in degrees, as in
-`oklch(0.72 0.14 150)`. Colours outside sRGB are clamped into it.
+`oklch(0.72 0.14 150)`. Colours outside sRGB are clamped into it
+channel by channel, which can differ from a browser's gamut mapping:
+there `oklch(0% 1 270)` is black, here a violet.
 This is a subset of CSS: `oklch` is written in lowercase, chroma takes
 no `%`, hue takes no unit such as `deg`, and there is no alpha.
+Separate oklch's values with spaces, not commas. In `theme` and
+`themes`, no key or value may carry a YAML tag other than `!!str`,
+written that way (not as `!<tag:yaml.org,2002:str>`).
 Quote hex colours: `#` starts a YAML comment, so `bg: #1e1e2e` leaves
 `bg` empty, which is an error.
 

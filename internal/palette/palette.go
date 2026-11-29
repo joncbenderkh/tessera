@@ -7,6 +7,7 @@
 package palette
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"math"
@@ -93,7 +94,7 @@ var (
 var (
 	hexColour   = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 	oklchColour = regexp.MustCompile(`^oklch\(\s*(\S+)\s+(\S+)\s+(\S+)\s*\)$`)
-	decimal     = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$`)
+	decimal     = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$`)
 )
 
 // Parse reads a colour written as CSS hex, #rgb or #rrggbb, or as
@@ -107,6 +108,9 @@ func Parse(s string) (color.NRGBA, error) {
 		}
 		v, _ := strconv.ParseUint(h, 16, 32)
 		return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 255}, nil
+	}
+	if strings.HasPrefix(s, "oklch(") && strings.Contains(s, ",") {
+		return color.NRGBA{}, fmt.Errorf("%q: separate oklch's values with spaces, not commas", s)
 	}
 	m := oklchColour.FindStringSubmatch(s)
 	if m == nil {
@@ -127,6 +131,9 @@ func Parse(s string) (color.NRGBA, error) {
 		return color.NRGBA{}, fmt.Errorf("%q: chroma must be from 0 to 1", s)
 	}
 	h, err := number(m[3])
+	if errors.Is(err, strconv.ErrRange) {
+		return color.NRGBA{}, fmt.Errorf("%q: hue is too large", s)
+	}
 	if err != nil {
 		return color.NRGBA{}, fmt.Errorf("%q: hue must be a number of degrees", s)
 	}

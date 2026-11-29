@@ -57,11 +57,25 @@ func TestParse(t *testing.T) {
 		"", "fff", "#ffff", "#fffffff", "#ggg", "#ffffff80", "red",
 		"oklch(1 0)", "oklch(1 0 0 0)", "oklch(1 0 0 / 1)", "OKLCH(1 0 0)", "oklch(1,0,0)",
 		"oklch(1.1 0 0)", "oklch(101% 0 0)", "oklch(-0.1 0 0)", "oklch(1 -0.1 0)",
-		"oklch(1 0 0deg)", "oklch(0.5 1.01 0)", "oklch(0.5 1" + strings.Repeat("0", 400) + " 0)", "oklch(NaN 0 0)", "oklch(1 Inf 0)", "oklch(1 0 1e2)", "oklch(1 0x1 0)", "oklch(1 0 0) ",
+		"oklch(1 0 0deg)", "oklch(0.5 1.01 0)", "oklch(0.5 1" + strings.Repeat("0", 400) + " 0)", "oklch(NaN 0 0)", "oklch(1 Inf 0)", "oklch(1 0 1e2)", "oklch(1 0x1 0)", "oklch(1 0 0) ", "oklch(1. 0 0)", "oklch(50.% 0 0)",
 	} {
 		if c, err := Parse(in); err == nil {
 			t.Errorf("Parse(%q) = %v, want an error", in, c)
 		}
+	}
+}
+
+func TestParseHueTooLarge(t *testing.T) {
+	_, err := Parse("oklch(0.5 0.1 1" + strings.Repeat("0", 400) + ")")
+	if err == nil || !strings.Contains(err.Error(), "hue is too large") {
+		t.Errorf("Parse with a 401-digit hue: %v, want it too large", err)
+	}
+}
+
+func TestParseCommas(t *testing.T) {
+	_, err := Parse("oklch(0.5, 0.1, 120)")
+	if err == nil || !strings.Contains(err.Error(), "with spaces, not commas") {
+		t.Errorf("Parse with commas: %v, want the commas named", err)
 	}
 }
 
@@ -108,6 +122,30 @@ func TestShortfalls(t *testing.T) {
 	}
 	if s := got[1].String(); s != "muted on surface has contrast 1.00:1, below 4.5:1" {
 		t.Errorf("String() = %q", s)
+	}
+}
+
+// A ratio is judged as shown, to two decimals rounded down: 4.497
+// shows as 4.49, below 4.5.
+func TestShortfallsRounding(t *testing.T) {
+	var just color.NRGBA
+	for g := 0; g < 256 && just.A == 0; g++ {
+		for b := 0; b < 256; b++ {
+			c := color.NRGBA{R: uint8(g), G: uint8(g), B: uint8(b), A: 255}
+			if r := Contrast(c, Dark.Bg); r >= 4.495 && r < 4.5 {
+				just = c
+				break
+			}
+		}
+	}
+	if just.A == 0 {
+		t.Fatal("no colour with contrast from 4.495 to 4.5 on bg")
+	}
+	p := Dark
+	p.Fg, p.Surface = just, Dark.Bg
+	got := p.Shortfalls()
+	if len(got) != 2 || got[0].Text != "fg" || got[0].On != "bg" || got[0].Ratio != 4.49 {
+		t.Errorf("shortfalls %v, want fg on bg and surface at 4.49", got)
 	}
 }
 
