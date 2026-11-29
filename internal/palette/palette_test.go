@@ -108,6 +108,28 @@ func TestBuiltinsReadable(t *testing.T) {
 	}
 }
 
+// The built-in themes go past the warnings' bar (TESS-9): all text,
+// accent too, is 4.5:1 on every background it is drawn on.
+func TestBuiltinsContrast(t *testing.T) {
+	for name, p := range map[string]Palette{"light": Light, "dark": Dark} {
+		for _, text := range []string{"fg", "muted", "accent", "ok", "warn", "error"} {
+			for _, on := range []string{"bg", "surface", "hover", "inset"} {
+				if r := Contrast(*p.Token(text), *p.Token(on)); r < 4.5 {
+					t.Errorf("%s: %s on %s is %.2f:1, want 4.5:1", name, text, on, r)
+				}
+			}
+		}
+	}
+	// Light's white tiles need a window darker than the mockups' bg, and
+	// firmer borders, to stand out as dark's do by their tones.
+	if r := Contrast(Light.Surface, Light.Bg); r < 1.1 {
+		t.Errorf("light: surface on bg is %.2f:1, want 1.1:1", r)
+	}
+	if r := Contrast(Light.Border, Light.Surface); r < 1.5 {
+		t.Errorf("light: border on surface is %.2f:1, want 1.5:1", r)
+	}
+}
+
 func TestShortfalls(t *testing.T) {
 	p := Dark
 	p.Muted = p.Surface

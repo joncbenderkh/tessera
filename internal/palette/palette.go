@@ -61,20 +61,23 @@ func (p *Palette) Token(name string) *color.NRGBA {
 	return nil
 }
 
-// Light and Dark copy the mockups' :root and [data-theme="dark"] values.
+// Dark copies the mockups' [data-theme="dark"] values. Light starts from
+// their :root values with more contrast (TESS-9): a darker bg, so tiles
+// stand out, firmer borders, darker muted text, and an accent dark
+// enough for text, at 4.5:1 or more on every background.
 var (
 	Light = Palette{
-		Bg:      OKLCH(.98, .005, 250),
+		Bg:      OKLCH(.955, .006, 250),
 		Surface: OKLCH(1, 0, 0),
 		Fg:      OKLCH(.22, .02, 240),
-		Muted:   OKLCH(.50, .018, 240),
-		Border:  OKLCH(.90, .008, 240),
-		Accent:  OKLCH(.58, .16, 145),
+		Muted:   OKLCH(.45, .018, 240),
+		Border:  OKLCH(.84, .01, 240),
+		Accent:  OKLCH(.50, .15, 145),
 		Ok:      OKLCH(.45, .12, 150),
 		Warn:    OKLCH(.47, .11, 65),
 		Error:   OKLCH(.49, .17, 25),
-		Hover:   OKLCH(.94, .005, 250),
-		Inset:   OKLCH(.96, .005, 250),
+		Hover:   OKLCH(.925, .006, 250),
+		Inset:   OKLCH(.965, .005, 250),
 	}
 	Dark = Palette{
 		Bg:      OKLCH(.16, .009, 250),
