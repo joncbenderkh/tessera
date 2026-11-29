@@ -360,4 +360,4 @@ func perRow(n int, size sdk.Size) int {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // four clocks in one cell, in the narrowest column.
-var minBody = sdk.BodySize{Width: 168, Height: 114}
+var minBody = sdk.BodySize{Width: 196, Height: 126}

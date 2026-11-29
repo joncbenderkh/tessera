@@ -380,4 +380,4 @@ func delta(last, previous float64) string {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // both rates and their sparklines, in the narrowest column.
-var minBody = sdk.BodySize{Width: 168, Height: 175}
+var minBody = sdk.BodySize{Width: 180, Height: 186}

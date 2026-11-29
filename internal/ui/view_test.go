@@ -125,8 +125,8 @@ func TestViewWidgetsFit(t *testing.T) {
 
 func TestTextSizesAndTones(t *testing.T) {
 	sizes := map[tesserav1.TextSize]float32{
-		tesserav1.TextSize_TEXT_SIZE_UNSPECIFIED: 12, tesserav1.TextSize_TEXT_SIZE_SMALL: 11,
-		tesserav1.TextSize_TEXT_SIZE_LARGE: 14, tesserav1.TextSize_TEXT_SIZE_DISPLAY: 36,
+		tesserav1.TextSize_TEXT_SIZE_UNSPECIFIED: 13, tesserav1.TextSize_TEXT_SIZE_SMALL: 12,
+		tesserav1.TextSize_TEXT_SIZE_LARGE: 15, tesserav1.TextSize_TEXT_SIZE_DISPLAY: 36,
 	}
 	for s, want := range sizes {
 		if got := float32(textSize(s)); got != want {

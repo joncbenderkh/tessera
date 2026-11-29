@@ -91,4 +91,4 @@ func view(s settings, host string) sdk.View {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // the default greeting and its second line, each on one line.
-var minBody = sdk.BodySize{Width: 300, Height: 40}
+var minBody = sdk.BodySize{Width: 365, Height: 59}

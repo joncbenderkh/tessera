@@ -198,4 +198,4 @@ func nonEmpty(parts []string) []string {
 // minBody is the least room the panel's view needs, in dp: a unit's
 // details with a long description and a failed restart, at the least
 // width; a tile two rows tall at the default row height has it.
-var minBody = sdk.BodySize{Width: 200, Height: 264}
+var minBody = sdk.BodySize{Width: 200, Height: 369}

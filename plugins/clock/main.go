@@ -116,4 +116,4 @@ func zoneLabel(t time.Time, zone string) string {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // the time, the date and the zone on their lines.
-var minBody = sdk.BodySize{Width: 150, Height: 88}
+var minBody = sdk.BodySize{Width: 184, Height: 94}

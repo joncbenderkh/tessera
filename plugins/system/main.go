@@ -286,4 +286,4 @@ func cores(n int) string {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // both stats, in the narrowest column.
-var minBody = sdk.BodySize{Width: 168, Height: 149}
+var minBody = sdk.BodySize{Width: 181, Height: 171}

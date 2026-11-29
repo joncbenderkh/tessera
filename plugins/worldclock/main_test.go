@@ -254,16 +254,14 @@ func TestViewFits(t *testing.T) {
 		}
 	}
 	// A column is 200 to 400 dp wide (internal/ui's minColumn, and the
-	// widest a 4-column grid gets). A label that needs two lines takes
-	// the room of one, so the widest default label fits from 220 dp,
-	// and one as wide as Buenos Aires in any column.
+	// widest a 4-column grid gets). In Fira Code two clocks fit a
+	// one-cell panel at any of them, even with the widest default label;
+	// three or four fade at the foot, and need a panel two rows tall.
 	widest := widestLabel(t)
 	for colW := 200; colW <= 400; colW += 4 {
-		for n := 1; n <= maxClocks; n++ {
+		for n := 1; n <= 2; n++ {
 			fits(worst("Buenos Aires")[:n], sdk.Size{Columns: 1, Rows: 1}, colW)
-			if colW >= 220 {
-				fits(worst(widest)[:n], sdk.Size{Columns: 1, Rows: 1}, colW)
-			}
+			fits(worst(widest)[:n], sdk.Size{Columns: 1, Rows: 1}, colW)
 		}
 	}
 	// The one column of a window 360 dp wide, its narrowest.
