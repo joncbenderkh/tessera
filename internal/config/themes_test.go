@@ -22,7 +22,7 @@ themes:
   dusk:
     base: light
     bg: "#1E1e2e"
-    fg: "#fff"
+    !!str fg: !!str "#fff"
   plain: {}
   night:
 `))
@@ -102,7 +102,17 @@ func TestParseThemesErrors(t *testing.T) {
 		{"tagged name", "themes:\n  !!null x: {}\n", "line 7: themes: a theme's name may not use the !!null tag"},
 		{"hex as a number", "themes:\n  dark:\n    bg: 0x1e1e2e\n", "line 8: themes.dark.bg: 0x1e1e2e is not a colour; quote it"},
 		{"tagged string number", "themes:\n  dark:\n    bg: !!str 0x1e\n", "line 8: themes.dark.bg: 0x1e is not a colour; quote it"},
-		{"tagged number", "themes:\n  dark:\n    bg: !!int 5\n", "line 8: themes.dark.bg: 5 is not a colour; quote it"},
+		{"tagged number", "themes:\n  dark:\n    bg: !!int 5\n", "line 8: themes.dark.bg may not use the !!int tag; write it as a quoted string"},
+		{"null-tagged colour", "themes:\n  dark:\n    bg: !!null '#000'\n", "line 8: themes.dark.bg may not use the !!null tag"},
+		{"binary-tagged colour", "themes:\n  dark:\n    bg: !!binary '#000'\n", "line 8: themes.dark.bg may not use the !!binary tag"},
+		{"int-tagged quoted colour", "themes:\n  dark:\n    bg: !!int '#000'\n", "line 8: themes.dark.bg may not use the !!int tag"},
+		{"null-tagged token key", "themes:\n  dusk:\n    !!null bg: '#000'\n", "line 8: themes.dusk: a key may not use the !!null tag"},
+		{"int-tagged token key", "themes:\n  dusk:\n    !!int bg: '#000'\n", "line 8: themes.dusk: a key may not use the !!int tag"},
+		{"tagged base key", "themes:\n  dark:\n    !!null base: light\n", "line 8: themes.dark: a key may not use the !!null tag"},
+		{"tagged theme", "theme: !!null dusk\nthemes:\n  dusk: {}\n", "theme may not use the !!null tag"},
+		{"empty base on a built-in", "themes:\n  light:\n    base: \"\"\n", "line 8: themes.light.base is empty; built-in themes take no base; leave it out"},
+		{"tagged base", "themes:\n  dusk:\n    base: !!binary 'zz'\n", "line 8: themes.dusk.base may not use the !!binary tag"},
+		{"anchored tagged colour", "themes:\n  dark:\n    bg: &c !!null '#000'\n", "line 8: themes.dark.bg may not use the !!null tag"},
 		{"number base", "themes:\n  dusk:\n    base: 1\n", `line 8: themes.dusk.base: 1 must be "dark" or "light"`},
 		{"yes base", "themes:\n  dusk:\n    base: yes\n", `base must be "dark" or "light", got "yes"`},
 		{"empty base", "themes:\n  dusk:\n    base: \"\"\n", "line 8: themes.dusk.base is empty; leave it out to use dark"},

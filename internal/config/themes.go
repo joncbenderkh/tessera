@@ -210,11 +210,16 @@ func checkThemes(file *ast.File) error {
 	if len(file.Docs) == 0 || file.Docs[0].Body == nil {
 		return nil
 	}
+	var errs []error
+	if v := value(file.Docs[0].Body, "theme"); v != nil {
+		if tag := keyTag(v); tag != "" && tag != "!!str" {
+			errs = append(errs, fmt.Errorf("line %d: theme may not use the %s tag; write it as a quoted string", line(v), tag))
+		}
+	}
 	themes, ok := unwrap(value(file.Docs[0].Body, "themes")).(*ast.MappingNode)
 	if !ok {
-		return nil
+		return errors.Join(errs...)
 	}
-	var errs []error
 	for _, theme := range themes.Values {
 		if _, null := unwrap(theme.Key).(*ast.NullNode); null {
 			errs = append(errs, fmt.Errorf("line %d: themes: a theme's name is null; quote it to use the word", line(theme)))
@@ -234,12 +239,22 @@ func checkThemes(file *ast.File) error {
 			continue
 		}
 		for _, pair := range m.Values {
+			if tag := keyTag(pair.Key); tag != "" && tag != "!!str" {
+				errs = append(errs, fmt.Errorf("line %d: themes.%s: a key may not use the %s tag", line(pair), name, tag))
+				continue
+			}
 			key := keyText(pair.Key)
 			if key == "<<" {
 				errs = append(errs, fmt.Errorf("line %d: themes.%s: merge keys are not supported in themes", line(pair), name))
 				continue
 			}
 			if key != "base" && !slices.Contains(palette.Tokens(), key) {
+				continue
+			}
+			// As in settings, only !!str: the decoder reads !!null '#000'
+			// as "", which would drop the colour unseen.
+			if tag := keyTag(pair.Value); tag != "" && tag != "!!str" {
+				errs = append(errs, fmt.Errorf("line %d: themes.%s.%s may not use the %s tag; write it as a quoted string", line(pair), name, key, tag))
 				continue
 			}
 			v := unwrap(pair.Value)
@@ -269,6 +284,9 @@ func checkThemes(file *ast.File) error {
 				hint := "leave it out to keep the base's colour"
 				if key == "base" {
 					hint = "leave it out to use dark"
+					if builtin(Theme(name)) {
+						hint = "built-in themes take no base; leave it out"
+					}
 				}
 				errs = append(errs, fmt.Errorf("line %d: themes.%s.%s is empty; %s", line(pair), name, key, hint))
 			}
