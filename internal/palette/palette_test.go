@@ -163,3 +163,19 @@ func TestTokens(t *testing.T) {
 		t.Error("unknown token found")
 	}
 }
+
+// A number that is not a plain decimal is reported as such, not as out
+// of range.
+func TestParseNotDecimal(t *testing.T) {
+	for in, want := range map[string]string{
+		"oklch(5. .1 30)":  "lightness must be a plain decimal",
+		"oklch(1e-1 0 0)":  "lightness must be a plain decimal",
+		"oklch(.5 1e-1 0)": "chroma must be a plain decimal",
+		"oklch(1.1 0 0)":   "lightness must be from 0 to 1",
+		"oklch(.5 1.01 0)": "chroma must be from 0 to 1",
+	} {
+		if _, err := Parse(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Parse(%q) = %v; want %q", in, err, want)
+		}
+	}
+}

@@ -118,16 +118,22 @@ func Parse(s string) (color.NRGBA, error) {
 	}
 	lText, percent := strings.CutSuffix(m[1], "%")
 	l, err := number(lText)
-	if err == nil && percent {
+	if err != nil {
+		return color.NRGBA{}, fmt.Errorf("%q: lightness must be a plain decimal", s)
+	}
+	if percent {
 		l /= 100
 	}
-	if err != nil || l < 0 || l > 1 {
+	if l < 0 || l > 1 {
 		return color.NRGBA{}, fmt.Errorf("%q: lightness must be from 0 to 1, or 0%% to 100%%", s)
 	}
 	// Chroma past 0.4 or so is outside sRGB already; the bound keeps the
 	// conversion's arithmetic finite.
 	c, err := number(m[2])
-	if err != nil || c < 0 || c > 1 {
+	if err != nil {
+		return color.NRGBA{}, fmt.Errorf("%q: chroma must be a plain decimal", s)
+	}
+	if c < 0 || c > 1 {
 		return color.NRGBA{}, fmt.Errorf("%q: chroma must be from 0 to 1", s)
 	}
 	h, err := number(m[3])
