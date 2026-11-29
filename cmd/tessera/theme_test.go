@@ -144,27 +144,133 @@ func TestWarnContrastOnce(t *testing.T) {
 	}
 }
 
-func TestReportSaveError(t *testing.T) {
-	w := &windowConfig{theme: config.ThemeLight, fileTheme: config.ThemeDark}
-	failed := func(th config.Theme) error {
-		return &themeSaveError{theme: th, err: errors.New("disk full")}
+func TestStartFrameSaveError(t *testing.T) {
+	failed := func(th, inFile config.Theme, asked int) error {
+		return &themeSaveError{theme: th, asked: asked, inFile: inFile, err: errors.New("disk full")}
 	}
 	for _, tc := range []struct {
-		name string
-		err  error
-		want bool
+		name  string
+		err   error
+		want  config.Theme // shown after
+		toast bool
 	}{
-		{"theme showing", failed(config.ThemeLight), true},
-		{"another theme showing since", failed("dusk"), false},
-		{"not a theme save", errors.New("cannot read"), true},
+		{"file unread", failed(config.ThemeLight, "", 0), config.ThemeDark, true},
+		{"file read", failed(config.ThemeLight, "dusk", 0), "dusk", true},
+		{"file names a theme not offered yet", failed(config.ThemeLight, "night", 0), config.ThemeDark, true},
+		{"file holds it", failed(config.ThemeLight, config.ThemeLight, 0), config.ThemeLight, false},
+		{"file held it at the latest reload", failed(config.ThemeDark, "", 0), config.ThemeLight, false},
+		{"overtaken by a later click", failed(config.ThemeLight, "", -1), config.ThemeLight, false},
+		{"not a theme save", errors.New("cannot read"), config.ThemeDark, true},
 	} {
-		if got := w.reportSaveError(tc.err); got != tc.want {
-			t.Errorf("%s: reportSaveError = %v, want %v", tc.name, got, tc.want)
+		w, _, _ := configureWindow(t)
+		w.cfg.Themes = map[config.Theme]config.ThemeColours{"dusk": {}}
+		w.theme, w.fileTheme = config.ThemeLight, config.ThemeDark
+		w.themes = &themeSaver{}
+		saveErrs := make(chan error, 1)
+		saveErrs <- tc.err
+		w.startFrame(saveErrs)
+		got := toastText(w.toast)
+		if w.theme != tc.want || strings.Contains(got, "Theme not saved") != tc.toast {
+			t.Errorf("%s: theme %q, toast %q; want %q, toast %v", tc.name, w.theme, got, tc.want, tc.toast)
 		}
 	}
-	// An edit has put the theme showing in the file, so it is saved.
-	w.fileTheme = config.ThemeLight
-	if w.reportSaveError(failed(config.ThemeLight)) {
-		t.Error("reportSaveError = true for a theme the file holds")
+}
+
+// writes fails or succeeds in turn, as the errors listed say.
+func writes(errs ...error) func(string, config.Theme) error {
+	return func(string, config.Theme) error {
+		err := errs[0]
+		errs = errs[1:]
+		return err
+	}
+}
+
+// Light's save fails, then a click on dusk saves it: the stale failure
+// does not undo dusk.
+func TestSaveFailureOvertaken(t *testing.T) {
+	w, _, _ := configureWindow(t)
+	w.cfg.Themes = map[config.Theme]config.ThemeColours{"dusk": {}}
+	w.theme, w.fileTheme = config.ThemeDark, config.ThemeDark
+	w.themes = &themeSaver{done: make(chan error, 1), invalidate: func() {},
+		write: writes(errors.New("disk full"), nil),
+		read:  func(string) (config.Theme, error) { return config.ThemeDark, nil }}
+	w.toggleTheme()
+	w.themes.running.Wait()
+	w.toggleTheme()
+	w.themes.running.Wait()
+	w.startFrame(w.themes.done)
+	if got := toastText(w.toast); w.theme != "dusk" || strings.Contains(got, "Theme not saved") {
+		t.Errorf("theme %q, toast %q; want dusk, no failure", w.theme, got)
+	}
+}
+
+// Light saves, then dusk fails before light's reload comes: the window
+// shows light, which the file holds, not the reload's dark.
+func TestSaveFailureAfterOwnWrite(t *testing.T) {
+	w, _, _ := configureWindow(t)
+	w.cfg.Themes = map[config.Theme]config.ThemeColours{"dusk": {}}
+	w.theme, w.fileTheme = config.ThemeDark, config.ThemeDark
+	w.themes = &themeSaver{done: make(chan error, 1), invalidate: func() {},
+		write: writes(nil, errors.New("disk full")),
+		read:  func(string) (config.Theme, error) { return config.ThemeLight, nil }}
+	w.toggleTheme()
+	w.themes.running.Wait()
+	w.toggleTheme()
+	w.themes.running.Wait()
+	w.startFrame(w.themes.done)
+	if got := toastText(w.toast); w.theme != config.ThemeLight || !strings.Contains(got, "Theme not saved") {
+		t.Errorf("theme %q, toast %q; want light and the failure", w.theme, got)
+	}
+}
+
+// Light's save fails as an edit names dusk in the file. Whichever the
+// window hears of first, it ends on dusk with one toast.
+func TestSaveFailsAsFileChanges(t *testing.T) {
+	for _, reloadFirst := range []bool{true, false} {
+		w, _, _ := configureWindow(t)
+		w.theme, w.fileTheme = config.ThemeDark, config.ThemeDark
+		reloads := make(chan reload, 1)
+		w.reloads = reloads
+		release := make(chan struct{})
+		w.themes = &themeSaver{done: make(chan error, 1), invalidate: func() {},
+			write: func(string, config.Theme) error { <-release; return errors.New("file changed") }}
+		w.toggleTheme()
+		c := layoutConfig()
+		c.Theme = "dusk"
+		c.Themes = map[config.Theme]config.ThemeColours{"dusk": {}}
+		if reloadFirst {
+			reloads <- reload{cfg: c, valid: true}
+			w.startFrame(w.themes.done)
+			if w.theme != config.ThemeLight {
+				t.Fatalf("%q while light's save is pending, want light", w.theme)
+			}
+		}
+		close(release)
+		w.themes.running.Wait()
+		w.startFrame(w.themes.done)
+		if !reloadFirst {
+			reloads <- reload{cfg: c, valid: true}
+			w.startFrame(w.themes.done)
+		}
+		if got := toastText(w.toast); w.theme != "dusk" || !strings.Contains(got, "showing the config file's") {
+			t.Errorf("reload first %v: theme %q, toast %q; want dusk and the failure", reloadFirst, w.theme, got)
+		}
+	}
+}
+
+// A failure is judged after the reload taken in the same frame.
+func TestStartFrameReloadFirst(t *testing.T) {
+	w, _, _ := configureWindow(t)
+	w.theme, w.fileTheme = config.ThemeLight, config.ThemeDark
+	reloads := make(chan reload, 1)
+	w.reloads = reloads
+	c := layoutConfig()
+	c.Theme = config.ThemeLight
+	reloads <- reload{cfg: c, valid: true}
+	saveErrs := make(chan error, 1)
+	saveErrs <- &themeSaveError{theme: config.ThemeLight, err: errors.New("disk full")}
+	w.startFrame(saveErrs)
+	if got := toastText(w.toast); w.theme != config.ThemeLight || strings.Contains(got, "Theme not saved") {
+		t.Errorf("theme %q, toast %q for a theme the file holds", w.theme, got)
 	}
 }

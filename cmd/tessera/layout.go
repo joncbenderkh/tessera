@@ -195,13 +195,6 @@ func (s *layoutSaver) forget(n int) {
 	s.log = slices.DeleteFunc(s.log, func(c numbered) bool { return c.n <= n })
 }
 
-// watched reports whether the file is watched, as until unwatch.
-func (s *layoutSaver) watched() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return !s.unwatched
-}
-
 // unwatch stops keeping changes for reloads, which no longer come.
 func (s *layoutSaver) unwatch() {
 	s.mu.Lock()

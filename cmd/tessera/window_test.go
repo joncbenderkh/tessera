@@ -202,41 +202,35 @@ func TestThemeOnReload(t *testing.T) {
 	}
 }
 
-// A theme the file has dropped is reported as not saved only when the
-// file is not watched; when it is, the reload that dropped it shows the
-// file's theme.
+// A theme the file has dropped is reported, with the file's theme as
+// read once the save failed.
 func TestThemeSaverDroppedTheme(t *testing.T) {
-	for _, watched := range []bool{true, false} {
-		s := themeSaver{done: make(chan error, 1), invalidate: func() {},
-			write:   func(string, config.Theme) error { return errThemeDropped },
-			watched: func() bool { return watched }}
-		s.save("dusk")
-		s.wait()
-		select {
-		case err := <-s.done:
-			if watched {
-				t.Errorf("watched: reported %v", err)
-			}
-			var failed *themeSaveError
-			if !errors.As(err, &failed) || failed.theme != "dusk" || !errors.Is(err, errThemeDropped) {
-				t.Errorf("reported %#v, want dusk's errThemeDropped", err)
-			}
-		default:
-			if !watched {
-				t.Error("not watched: the theme not saved was not reported")
-			}
-		}
+	s := themeSaver{done: make(chan error, 1), invalidate: func() {},
+		write: func(string, config.Theme) error { return errThemeDropped },
+		read:  func(string) (config.Theme, error) { return config.ThemeLight, nil }}
+	s.save("dusk")
+	s.wait()
+	var err error
+	select {
+	case err = <-s.done:
+	default:
+	}
+	var failed *themeSaveError
+	if !errors.As(err, &failed) || failed.theme != "dusk" || failed.inFile != config.ThemeLight || failed.asked != 1 || !errors.Is(err, errThemeDropped) {
+		t.Errorf("reported %#v, want dusk's errThemeDropped with light in the file", err)
 	}
 }
 
-func TestNewSaversWatched(t *testing.T) {
-	saver, layouts := newSavers(filepath.Join(t.TempDir(), "config.yaml"), func() {})
-	if !saver.watched() {
-		t.Fatal("not watched before unwatch")
-	}
-	layouts.unwatch()
-	if saver.watched() {
-		t.Error("the theme saver still reads the file as watched after unwatch")
+func TestThemeSaverLatestFailure(t *testing.T) {
+	s := themeSaver{done: make(chan error, 1), invalidate: func() {},
+		write: func(string, config.Theme) error { return errors.New("disk full") }}
+	s.save(config.ThemeLight)
+	s.running.Wait() // not wait, which ends saving
+	s.save("dusk")
+	s.running.Wait() // not wait, which ends saving
+	var failed *themeSaveError
+	if err := <-s.done; !errors.As(err, &failed) || failed.theme != "dusk" {
+		t.Fatalf("reported %v, want dusk's failure", err)
 	}
 }
 
