@@ -9,7 +9,6 @@ import (
 	"image"
 	"log"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +59,10 @@ func queue(reloads chan reload, c config.Config, seen int, err error) {
 // reloadToast is the kind of toast that reports a problem with the
 // config file.
 const reloadToast = "reload"
+
+// themeSaveToast is the kind of toast that reports a failed theme
+// save; the latest failure takes the place of one not yet read.
+const themeSaveToast = "theme save"
 
 // reloadError says what err from Watch means for the config file name,
 // with detail giving its text: an edit was not applied, or changes may
@@ -180,17 +183,18 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
-			w.startFrame(saver.done)
+			behind := gtx
+			if dialog.IsOpen() || configure.IsOpen() {
+				behind = gtx.Disabled()
+			}
+			clicked := header.Theme.Clicked(behind)
+			w.startFrame(saver.done, clicked)
 			select {
 			case err := <-layouts.done:
 				toast.Show("Change not saved to the config file: " + err.Error())
 			default:
 			}
-			behind := gtx
-			if dialog.IsOpen() || configure.IsOpen() {
-				behind = gtx.Disabled()
-			}
-			if header.Theme.Clicked(behind) {
+			if clicked {
 				w.toggleTheme()
 			}
 			if header.Status.Clicked(behind) {
@@ -408,7 +412,7 @@ type themeSaver struct {
 	done       chan error // a failed save's error
 	invalidate func()
 	write      func(path string, t config.Theme) error // saveTheme if nil
-	read       func(path string) (config.Theme, error) // fileTheme if nil
+	logf       func(format string, v ...any)           // log.Printf if nil
 
 	mu      sync.Mutex // held while saving
 	want    sync.Mutex // guards theme, asked, handled, written and closed
@@ -469,20 +473,20 @@ func (s *themeSaver) save(t config.Theme) {
 		if write == nil {
 			write = saveTheme
 		}
+		logf := s.logf
+		if logf == nil {
+			logf = log.Printf
+		}
 		err := write(s.path, t)
 		s.want.Lock()
 		superseded := s.asked != asked
 		s.written = asked
 		s.want.Unlock()
+		if err != nil && superseded {
+			logf("theme %s not saved, overtaken by a later click: %v", t, err)
+		}
 		if err != nil && !superseded {
-			read := s.read
-			if read == nil {
-				read = fileTheme
-			}
-			// Read again, as the window's latest reload may predate
-			// the host's own last write or an edit that failed this one.
-			inFile, _ := read(s.path)
-			failed := &themeSaveError{theme: t, asked: asked, inFile: inFile, err: err}
+			failed := &themeSaveError{asked: asked, err: err}
 			select {
 			case s.done <- failed:
 			default:
@@ -490,7 +494,8 @@ func (s *themeSaver) save(t config.Theme) {
 				// may be for a theme no longer showing. Saves run one at
 				// a time, so no other send comes between.
 				select {
-				case <-s.done:
+				case old := <-s.done:
+					logf("theme not saved, overtaken by a later failure: %v", old)
 				default:
 				}
 				s.done <- failed
@@ -500,26 +505,26 @@ func (s *themeSaver) save(t config.Theme) {
 	}()
 }
 
-// themeSaveError is a failed save of theme.
+// themeSaveError is a failed theme save.
 type themeSaveError struct {
-	theme  config.Theme
-	asked  int          // the saves asked for when theme was
-	inFile config.Theme // the file's theme once the save failed; "" if unread
-	err    error
+	asked int // the saves asked for when the failed save began
+	err   error
 }
 
 // toggleTheme shows the next theme and saves it.
 func (w *windowConfig) toggleTheme() {
+	w.toast.Drop(themeSaveToast) // overtaken
 	w.setTheme(w.cfg.NextTheme(w.theme))
 	w.themes.save(w.theme)
 }
 
 // startFrame takes a reload waiting, then reports a failed theme save
-// from saveErrs. A failed save gives way to the file's theme as read
-// once it failed, so the window shows what the file says; a failure a
-// later click has overtaken is dropped, and so is one whose theme the
-// file holds anyway.
-func (w *windowConfig) startFrame(saveErrs <-chan error) {
+// from saveErrs: the window goes back to the theme of the latest
+// reload, the file's as far as it knows, and says so. A reload still to
+// come, of the host's own earlier save or an edit, then shows the
+// file's theme. A failure a later click has overtaken, clicked being
+// one in this frame, is only logged.
+func (w *windowConfig) startFrame(saveErrs <-chan error, clicked bool) {
 	w.takeReload()
 	var err error
 	select {
@@ -527,21 +532,20 @@ func (w *windowConfig) startFrame(saveErrs <-chan error) {
 	default:
 		return
 	}
-	file := w.fileTheme
-	var failed *themeSaveError
-	if errors.As(err, &failed) {
-		if failed.asked != w.themes.latest() {
-			return
-		}
-		if failed.inFile != "" && w.cfg.Offers(failed.inFile) {
-			file = failed.inFile
-		}
-		if file == failed.theme {
-			return
-		}
+	logf := w.logf
+	if logf == nil {
+		logf = log.Printf
 	}
-	w.setTheme(file)
-	w.toast.Show("Theme not saved, so showing the config file's: " + err.Error())
+	var failed *themeSaveError
+	if clicked || errors.As(err, &failed) && failed.asked != w.themes.latest() {
+		logf("theme not saved, overtaken by a later click: %v", err)
+		return
+	}
+	logf("theme not saved: %v", err)
+	if w.theme != w.fileTheme {
+		w.setTheme(w.fileTheme)
+	}
+	w.toast.Put(themeSaveToast, "Theme not saved, so showing the config file's: "+brief(err))
 }
 
 func (e *themeSaveError) Error() string { return e.err.Error() }
@@ -550,16 +554,6 @@ func (e *themeSaveError) Unwrap() error { return e.err }
 // errThemeDropped is saveTheme's refusal of a theme the file no longer
 // defines.
 var errThemeDropped = errors.New("the config file no longer defines it")
-
-// fileTheme reads the theme the config file at path names.
-func fileTheme(path string) (config.Theme, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	c, err := config.Parse(data)
-	return c.Theme.OrDefault(), err
-}
 
 // saveTheme writes t as the file's theme, unless the file has dropped
 // t since: then it returns errThemeDropped.

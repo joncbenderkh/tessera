@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gioui.org/layout"
@@ -119,7 +120,9 @@ func TestThemeSaverIgnoresSavesAfterWait(t *testing.T) {
 func TestThemeSaverDropsASupersededError(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	calls := 0
-	s := themeSaver{done: make(chan error, 1), invalidate: func() {}}
+	var logged []string // written by the saver's goroutine, read after wait
+	s := themeSaver{done: make(chan error, 1), invalidate: func() {},
+		logf: func(format string, v ...any) { logged = append(logged, fmt.Sprintf(format, v...)) }}
 	s.write = func(string, config.Theme) error {
 		calls++
 		if calls == 1 {
@@ -138,6 +141,9 @@ func TestThemeSaverDropsASupersededError(t *testing.T) {
 	case err := <-s.done:
 		t.Fatalf("reported %v, which a later save replaced", err)
 	default:
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "overtaken by a later click") {
+		t.Errorf("logged %q, want the overtaken failure", logged)
 	}
 }
 
@@ -190,7 +196,7 @@ func TestThemeOnReload(t *testing.T) {
 		want            config.Theme
 	}{
 		{"the file's theme changed", light, light, dark, false, all, dark},
-		{"an edit elsewhere keeps a toggle whose save failed", dark, light, light, false, all, dark},
+		{"an edit elsewhere keeps the theme shown", dark, light, light, false, all, dark},
 		{"a pending save wins over the file", dusk, dark, light, true, all, dusk},
 		{"the host's own save arrives", dark, light, dark, false, all, dark},
 		{"a custom theme removed gives way to the file's", dusk, light, light, false, noDusk, light},
@@ -202,12 +208,10 @@ func TestThemeOnReload(t *testing.T) {
 	}
 }
 
-// A theme the file has dropped is reported, with the file's theme as
-// read once the save failed.
+// A theme the file has dropped is reported like any failed save.
 func TestThemeSaverDroppedTheme(t *testing.T) {
 	s := themeSaver{done: make(chan error, 1), invalidate: func() {},
-		write: func(string, config.Theme) error { return errThemeDropped },
-		read:  func(string) (config.Theme, error) { return config.ThemeLight, nil }}
+		write: func(string, config.Theme) error { return errThemeDropped }}
 	s.save("dusk")
 	s.wait()
 	var err error
@@ -216,21 +220,26 @@ func TestThemeSaverDroppedTheme(t *testing.T) {
 	default:
 	}
 	var failed *themeSaveError
-	if !errors.As(err, &failed) || failed.theme != "dusk" || failed.inFile != config.ThemeLight || failed.asked != 1 || !errors.Is(err, errThemeDropped) {
-		t.Errorf("reported %#v, want dusk's errThemeDropped with light in the file", err)
+	if !errors.As(err, &failed) || failed.asked != 1 || !errors.Is(err, errThemeDropped) {
+		t.Errorf("reported %#v, want dusk's errThemeDropped", err)
 	}
 }
 
 func TestThemeSaverLatestFailure(t *testing.T) {
+	var logged []string // written by the saver's goroutine, read after running.Wait
 	s := themeSaver{done: make(chan error, 1), invalidate: func() {},
-		write: func(string, config.Theme) error { return errors.New("disk full") }}
+		write: func(string, config.Theme) error { return errors.New("disk full") },
+		logf:  func(format string, v ...any) { logged = append(logged, fmt.Sprintf(format, v...)) }}
 	s.save(config.ThemeLight)
 	s.running.Wait() // not wait, which ends saving
 	s.save("dusk")
 	s.running.Wait() // not wait, which ends saving
 	var failed *themeSaveError
-	if err := <-s.done; !errors.As(err, &failed) || failed.theme != "dusk" {
+	if err := <-s.done; !errors.As(err, &failed) || failed.asked != 2 {
 		t.Fatalf("reported %v, want dusk's failure", err)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "overtaken by a later failure") {
+		t.Errorf("logged %q, want light's failure", logged)
 	}
 }
 
