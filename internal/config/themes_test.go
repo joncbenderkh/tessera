@@ -95,6 +95,7 @@ func TestParseThemesErrors(t *testing.T) {
 		{"long name", "themes:\n  " + strings.Repeat("a", 33) + ": {}\n", "at most 32 characters"},
 		{"not a mapping", "themes:\n  dusk: [bg]\n", "dusk"},
 		{"empty token", "themes:\n  dark:\n    bg: ''\n", "line 8: themes.dark.bg is empty; leave it out to keep the base's colour"},
+		{"kept line break", "themes:\n  dusk:\n    fg: |\n      '#000'\n", "a | block keeps its line break, so write |-"},
 		{"empty block scalar", "themes:\n  dusk:\n    fg: |-\n", "line 8: themes.dusk.fg is empty"},
 		{"empty folded base", "themes:\n  dusk:\n    base: >-\n", "line 8: themes.dusk.base is empty"},
 		{"merge key in a theme named settings", "themes:\n  settings:\n    <<:\n      bg:\n", "line 8: themes.settings: merge keys are not supported in themes"},
@@ -109,6 +110,13 @@ func TestParseThemesErrors(t *testing.T) {
 		{"null-tagged token key", "themes:\n  dusk:\n    !!null bg: '#000'\n", "line 8: themes.dusk: a key may not use the !!null tag"},
 		{"int-tagged token key", "themes:\n  dusk:\n    !!int bg: '#000'\n", "line 8: themes.dusk: a key may not use the !!int tag"},
 		{"tagged base key", "themes:\n  dark:\n    !!null base: light\n", "line 8: themes.dark: a key may not use the !!null tag"},
+		{"null theme beside a theme named null", "theme: null\nthemes:\n  'null': {base: light}\n", "theme has no value or is null, which means dark"},
+		{"str-tagged null name", "themes:\n  !!str null: {}\n", "line 7: themes: a theme's name is null; write it as 'null'"},
+		{"empty theme beside a theme named null", "theme:\nthemes:\n  'null': {}\n", "theme has no value or is null"},
+		{"str-tagged null theme", "theme: !!str null\n", `got "null"`},
+		{"capitalised boolean theme", "theme: True\nthemes:\n  'true': {}\n", `got "True"`},
+		{"tagged theme key", "!!null theme: light\n", "the theme key may not use the !!null tag"},
+		{"tagged themes key", "!!int themes: {}\n", "the themes key may not use the !!int tag"},
 		{"tagged theme", "theme: !!null dusk\nthemes:\n  dusk: {}\n", "theme may not use the !!null tag"},
 		{"empty base on a built-in", "themes:\n  light:\n    base: \"\"\n", "line 8: themes.light.base is empty; built-in themes take no base; leave it out"},
 		{"tagged base", "themes:\n  dusk:\n    base: !!binary 'zz'\n", "line 8: themes.dusk.base may not use the !!binary tag"},
@@ -209,6 +217,28 @@ func TestContrastWarnings(t *testing.T) {
 	for i := range want {
 		if !strings.HasPrefix(got[i], want[i]) {
 			t.Errorf("warning %d is %q, want it to start %q", i, got[i], want[i])
+		}
+	}
+}
+
+// The theme is taken as written: !!str null names the theme null, and
+// a plain null or ~ is the default.
+func TestThemeAsWritten(t *testing.T) {
+	for _, tt := range []struct{ yaml, want string }{
+		{"theme: !!str null\nthemes:\n  'null': {}\n", "null"},
+		{"theme: &t !!str 'null'\nthemes:\n  'null': {}\n", "null"},
+		{"theme: !!str &a light\n", "light"},
+		{"theme: !!str &a 'null'\nthemes:\n  'null': {}\n", "null"},
+		{"themes:\n  'null': {}\ntheme: !!str\n", ""},
+		{"theme: !!str # nothing\n", ""},
+		{"theme: ~\n", ""},
+		{"theme:\n", ""},
+		{"theme: 'true'\nthemes:\n  'true': {}\n", "true"},
+		{"theme: light\n", "light"},
+	} {
+		c, err := Parse([]byte(themesHead + tt.yaml))
+		if err != nil || string(c.Theme) != tt.want {
+			t.Errorf("%q: theme %q, %v; want %q", tt.yaml, c.Theme, err, tt.want)
 		}
 	}
 }

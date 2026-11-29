@@ -129,6 +129,9 @@ func Parse(data []byte) (Config, error) {
 	if len(c.Themes) == 0 {
 		c.Themes = nil // as Marshal leaves out themes: {}
 	}
+	if len(file.Docs) > 0 {
+		c.Theme = themeAsWritten(file.Docs[0].Body, c.Theme)
+	}
 	for i, f := range fields {
 		p := &c.Panels[i]
 		p.Settings = f.Settings

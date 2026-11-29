@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/token"
 
 	"github.com/joncbenderkh/tessera/internal/palette"
 )
@@ -149,6 +150,9 @@ func (c Config) resolve(t Theme) (palette.Palette, bool, []error) {
 		}
 		v, err := palette.Parse(s)
 		if err != nil {
+			if strings.HasSuffix(s, "\n") {
+				err = fmt.Errorf("%w; a | block keeps its line break, so write |-", err)
+			}
 			errs = append(errs, fmt.Errorf("themes.%s.%s: %w", t, name, err))
 			continue
 		}
@@ -211,6 +215,13 @@ func checkThemes(file *ast.File) error {
 		return nil
 	}
 	var errs []error
+	for _, pair := range pairs(unwrap(file.Docs[0].Body)) {
+		if name := keyText(pair.Key); name == "theme" || name == "themes" {
+			if tag := keyTag(pair.Key); tag != "" && tag != "!!str" {
+				errs = append(errs, fmt.Errorf("line %d: the %s key may not use the %s tag", line(pair), name, tag))
+			}
+		}
+	}
 	if v := value(file.Docs[0].Body, "theme"); v != nil {
 		if tag := keyTag(v); tag != "" && tag != "!!str" {
 			errs = append(errs, fmt.Errorf("line %d: theme may not use the %s tag; write it as a quoted string", line(v), tag))
@@ -220,9 +231,15 @@ func checkThemes(file *ast.File) error {
 	if !ok {
 		return errors.Join(errs...)
 	}
+	if v := value(file.Docs[0].Body, "theme"); v != nil {
+		if _, null := unwrap(v).(*ast.NullNode); null && keyTag(v) == "" && value(themes, "null") != nil {
+			errs = append(errs, fmt.Errorf("line %d: theme has no value or is null, which means dark; write 'null' to use the theme named null", line(v)))
+		}
+	}
 	for _, theme := range themes.Values {
 		if _, null := unwrap(theme.Key).(*ast.NullNode); null {
-			errs = append(errs, fmt.Errorf("line %d: themes: a theme's name is null; quote it to use the word", line(theme)))
+			// goccy reads a null key as "" even when tagged !!str.
+			errs = append(errs, fmt.Errorf("line %d: themes: a theme's name is null; write it as 'null' to use the word", line(theme)))
 			continue
 		}
 		if tag := keyTag(theme.Key); tag != "" && tag != "!!str" {
@@ -294,6 +311,39 @@ func checkThemes(file *ast.File) error {
 	}
 	return errors.Join(errs...)
 }
+
+// themeAsWritten is the theme body names, as written rather than as the
+// decoder read it: True stays True, which is no theme name, and
+// !!str null is the theme named null. An untagged null is the default,
+// as decoded.
+func themeAsWritten(body ast.Node, decoded Theme) Theme {
+	v := value(body, "theme")
+	tagged := false // checkThemes allows !!str alone
+	for {
+		if a, ok := v.(*ast.AnchorNode); ok {
+			v = a.Value
+		} else if t, ok := v.(*ast.TagNode); ok {
+			tagged, v = true, t.Value
+		} else {
+			break
+		}
+	}
+	switch s := v.(type) {
+	case *ast.NullNode:
+		// An empty value is "" even when tagged, though goccy gives
+		// it the text null.
+		if tk := s.GetToken(); tagged && tk.Type == token.NullType && nullWord.MatchString(tk.Value) {
+			return Theme(tk.Value)
+		}
+		return ""
+	case ast.ScalarNode:
+		return Theme(scalarText(s))
+	}
+	return decoded
+}
+
+// nullWord is a null written as a word YAML reads as null.
+var nullWord = regexp.MustCompile(`^(?:~|null|Null|NULL)$`)
 
 // keyTag is the tag on a mapping key, as "!!str", or "".
 func keyTag(key ast.Node) string {
