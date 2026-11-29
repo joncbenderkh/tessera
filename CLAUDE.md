@@ -139,7 +139,12 @@ dialogs). Edit mode must be able to re-enable any disabled panel.
   covered (markers named in `internal/uimark`).
   `internal/ui/theme`
   holds the design tokens (the palette shown, spacing, radius, and
-  type scales) taken from `docs/design`.
+  type scales) taken from `docs/design`, and the embedded Fira Code
+  (`fonts/`, SIL OFL 1.1) that all text is set in, so every machine
+  has the same static weights: Gio cannot pick weights from a variable
+  system font. Each weight is drawn two steps heavier than its name
+  (Regular as SemiBold, the rest as Bold), since Gio draws small text
+  without hinting and the light weights look faint.
 - `internal/palette`: the colour tokens without the GUI: the built-in
   dark and light palettes, the colour syntax themes are written in,
   and the contrast check, shared by `internal/config` and the window.

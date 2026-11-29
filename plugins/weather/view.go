@@ -188,4 +188,4 @@ func condition(code int, day bool) string {
 // minBody is the least room the panel's view needs, in dp: the
 // temperature with its condition, and the two lines below, which fits
 // a tile one row tall at the default row height.
-var minBody = sdk.BodySize{Width: 168, Height: 108}
+var minBody = sdk.BodySize{Width: 168, Height: 159}

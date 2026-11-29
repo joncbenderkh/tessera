@@ -273,7 +273,9 @@ func (h *Header) LayoutTip(gtx layout.Context, th *theme.Theme) {
 // brand is the tessera mark, a 2×2 grid of squares, and, if name is
 // set, the app name.
 func brand(gtx layout.Context, th *theme.Theme, name bool) layout.Dimensions {
-	text := recordLabel(gtx, th, "tessera", theme.TextBrand, th.Fg, font.Font{Typeface: theme.Body.Typeface, Weight: 250})
+	// Bold, not the mockups' 650: Gio draws a weight it has no face
+	// for as Regular.
+	text := recordLabel(gtx, th, "tessera", theme.TextBrand, th.Fg, font.Font{Typeface: theme.Body.Typeface, Weight: font.Bold})
 	cell, gap := gtx.Dp(5), gtx.Dp(3)
 	mark := 2*cell + gap
 	height := max(text.dims.Size.Y, mark)

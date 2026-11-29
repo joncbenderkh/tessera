@@ -224,4 +224,4 @@ func failed(mount string, notMounted bool) sdk.View {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // the dial at its least size, its caption, and the device line.
-var minBody = sdk.BodySize{Width: 120, Height: 144}
+var minBody = sdk.BodySize{Width: 172, Height: 148}

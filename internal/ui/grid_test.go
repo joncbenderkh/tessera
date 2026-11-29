@@ -372,7 +372,7 @@ func TestErrorTileActions(t *testing.T) {
 	if got := frame(&r, &g, cfg, states, now, click(restart)...); !slices.Equal(got, []Action{{Kind: ActionRestart, Panel: "weather"}}) {
 		t.Errorf("Restart: actions %v", got)
 	}
-	logs := image.Pt(rect.Min.X+16+47+80, y)
+	logs := image.Pt(rect.Min.X+16+47+120, y)
 	if got := frame(&r, &g, cfg, states, now, click(logs)...); !slices.Equal(got, []Action{{Kind: ActionLogs, Panel: "weather"}}) {
 		t.Errorf("Logs: actions %v", got)
 	}

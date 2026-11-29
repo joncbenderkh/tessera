@@ -83,4 +83,4 @@ func trimBlankLines(s string) string {
 
 // minBody is the least room the panel's view needs, in dp: room for
 // a title and a line of the note.
-var minBody = sdk.BodySize{Width: 150, Height: 37}
+var minBody = sdk.BodySize{Width: 171, Height: 48}

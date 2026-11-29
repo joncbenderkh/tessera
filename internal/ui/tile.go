@@ -533,11 +533,12 @@ func (t *tile) inView(at, size image.Point) image.Point {
 	)
 }
 
-// titleLabel is a tile head's title.
+// titleLabel is a tile head's title, in SemiBold, not the mockups'
+// 550: Gio draws a weight it has no face for as Regular.
 func titleLabel(th *theme.Theme, text string) material.LabelStyle {
 	return material.LabelStyle{
 		Text: text, TextSize: theme.TextSmall, Color: th.Fg,
-		Font: font.Font{Typeface: theme.Body.Typeface, Weight: 150}, MaxLines: 1, Shaper: th.Shaper,
+		Font: font.Font{Typeface: theme.Body.Typeface, Weight: font.SemiBold}, MaxLines: 1, Shaper: th.Shaper,
 	}
 }
 
