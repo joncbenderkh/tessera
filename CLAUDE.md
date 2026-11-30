@@ -272,7 +272,7 @@ supervises them: crashes and hangs restart with backoff, and each
 panel keeps its state and logs (#13). It reads each panel's view, from
 the Watch stream with its heartbeat or by polling Render, shows a
 polled panel whose Render fails as stale, and passes input events on
-(#14). The window has its header (app name, a single "Default" layout,
+(#14). The window has its header (app name, the layout selector,
 plugin status, the Edit layout toggle, and a theme toggle), dark and
 light themes saved in the config, and toast and dialog primitives
 (#9). The grid lays the enabled panels out where the config puts
@@ -316,7 +316,10 @@ Logs; a window 1000 dp wide or narrower shows the status's dot alone
 system's and the user's, and restarts the user's own (#23). The config's
 `themes` overrides the built-in themes' colours and adds named custom
 themes, which the header's theme toggle steps through; colours hard to
-read are warned of, not refused (TESS-3).
+read are warned of, not refused (TESS-3). The config holds several
+named layouts, each with its own grid, panels and settings, under
+`layouts`; the header's selector switches between them, and edit
+mode's Layout… makes, renames and deletes them (TESS-1).
 
 ## Git workflow
 
