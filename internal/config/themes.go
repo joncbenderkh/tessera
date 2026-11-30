@@ -317,7 +317,13 @@ func checkThemes(file *ast.File) error {
 // !!str null is the theme named null. An untagged null is the default,
 // as decoded.
 func themeAsWritten(body ast.Node, decoded Theme) Theme {
-	v := value(body, "theme")
+	return Theme(scalarAsWritten(body, "theme", string(decoded)))
+}
+
+// scalarAsWritten is the string body's key holds, as written, as
+// themeAsWritten has it for theme; decoded if it is no scalar.
+func scalarAsWritten(body ast.Node, key, decoded string) string {
+	v := value(body, key)
 	tagged := false // checkThemes allows !!str alone
 	for {
 		if a, ok := v.(*ast.AnchorNode); ok {
@@ -333,11 +339,11 @@ func themeAsWritten(body ast.Node, decoded Theme) Theme {
 		// An empty value is "" even when tagged, though goccy gives
 		// it the text null.
 		if tk := s.GetToken(); tagged && tk.Type == token.NullType && nullWord.MatchString(tk.Value) {
-			return Theme(tk.Value)
+			return tk.Value
 		}
 		return ""
 	case ast.ScalarNode:
-		return Theme(scalarText(s))
+		return scalarText(s)
 	}
 	return decoded
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 )
 
@@ -26,14 +27,22 @@ const SchemaVersion = 1
 const FileName = "config.yaml"
 
 // Config is the whole user config file.
+//
+// Grid and Panels are the layout shown. A file with one layout holds
+// them at the top; one with several holds every layout under layouts,
+// and Layout names the one shown. In a Config, the shown layout's entry
+// in Layouts is its name alone: its grid and panels are Grid and
+// Panels. See layouts.go.
 type Config struct {
 	Version int   `yaml:"version"`
 	Theme   Theme `yaml:"theme,omitempty"`
 	// Themes overrides the built-in themes' colours and adds custom
 	// themes, by name.
-	Themes map[Theme]ThemeColours `yaml:"themes,omitempty"`
-	Grid   Grid                   `yaml:"grid"`
-	Panels []Panel                `yaml:"panels"`
+	Themes  map[Theme]ThemeColours `yaml:"themes,omitempty"`
+	Layout  string                 `yaml:"layout,omitempty"`
+	Layouts []Layout               `yaml:"layouts,omitempty"`
+	Grid    Grid                   `yaml:"grid"`
+	Panels  []Panel                `yaml:"panels"`
 }
 
 // Theme names a colour theme: a built-in one or one under the config's
@@ -117,13 +126,24 @@ func Parse(data []byte) (Config, error) {
 	}
 	var c Config
 	if len(file.Docs) > 0 && file.Docs[0].Body != nil {
-		if err := yaml.NodeToValue(file.Docs[0].Body, &c,
+		body := file.Docs[0].Body
+		if l := value(body, "layouts"); l != nil && !isNull(l) {
+			if seq, ok := unwrap(l).(*ast.SequenceNode); ok && len(seq.Values) == 0 {
+				return Config{}, errors.New("layouts: give at least one layout, or leave layouts out")
+			}
+			for _, key := range []string{"grid", "panels"} {
+				if value(body, key) != nil {
+					return Config{}, fmt.Errorf("%s: with layouts, each layout has its own grid and panels", key)
+				}
+			}
+		}
+		if err := yaml.NodeToValue(body, &c,
 			yaml.Strict(), yaml.DisallowUnknownField(), yaml.CustomUnmarshaler(decodeInt),
 		); err != nil {
 			return Config{}, err
 		}
 	}
-	if len(fields) != len(c.Panels) {
+	if len(fields.panels) != len(c.Panels) || len(fields.layouts) != len(c.Layouts) {
 		return Config{}, errors.New("panels: syntax tree and decoded config disagree")
 	}
 	if len(c.Themes) == 0 {
@@ -131,9 +151,80 @@ func Parse(data []byte) (Config, error) {
 	}
 	if len(file.Docs) > 0 {
 		c.Theme = themeAsWritten(file.Docs[0].Body, c.Theme)
+		c.Layout = scalarAsWritten(file.Docs[0].Body, "layout", c.Layout)
+		if l := value(file.Docs[0].Body, "layout"); l != nil && !isNull(l) && c.Layout == "" {
+			return Config{}, errors.New("layout: give a layout's name, or leave layout out")
+		}
+	}
+	if len(file.Docs) > 0 {
+		if err := plainStrings(file.Docs[0].Body, fields.entries); err != nil {
+			return Config{}, err
+		}
+	}
+	if err := withFields(c.Panels, fields.panels); err != nil {
+		return Config{}, err
+	}
+	for i, l := range c.Layouts {
+		if err := withFields(l.Panels, fields.layouts[i]); err != nil {
+			return Config{}, err
+		}
+		c.Layouts[i].Name = scalarAsWritten(fields.entries[i], "name", l.Name)
+	}
+	if err := c.showStored(); err != nil {
+		return Config{}, err
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// plainStrings refuses a tag other than !!str on layout and on the
+// layouts' names, entries, as checkThemes does on theme: the text is
+// taken as written, which another tag would read otherwise.
+func plainStrings(body ast.Node, entries []ast.Node) error {
+	check := func(n ast.Node, where string) error {
+		for n != nil {
+			switch v := n.(type) {
+			case *ast.AnchorNode:
+				n = v.Value
+				continue
+			case *ast.TagNode:
+				if tag := v.Start.Value; tag != "!!str" {
+					return fmt.Errorf("%s: the tag %s is not allowed; a name is a string", where, tag)
+				}
+				n = v.Value
+				continue
+			}
+			break
+		}
+		return nil
+	}
+	if err := check(value(body, "layout"), "layout"); err != nil {
+		return err
+	}
+	for i, e := range entries {
+		if err := check(value(e, "name"), fmt.Sprintf("layouts[%d].name", i)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isNull reports whether n is a null, as an empty value is.
+func isNull(n ast.Node) bool {
+	_, ok := unwrap(n).(*ast.NullNode)
+	return ok
+}
+
+// withFields gives panels their settings, ids and plugins as fields has
+// them, from the syntax tree.
+func withFields(panels []Panel, fields []panelFields) error {
+	if len(fields) != len(panels) {
+		return errors.New("panels: syntax tree and decoded config disagree")
 	}
 	for i, f := range fields {
-		p := &c.Panels[i]
+		p := &panels[i]
 		p.Settings = f.Settings
 		if f.ID != nil {
 			p.ID = *f.ID
@@ -142,10 +233,7 @@ func Parse(data []byte) (Config, error) {
 			p.Plugin = *f.Plugin
 		}
 	}
-	if err := c.Validate(); err != nil {
-		return Config{}, err
-	}
-	return c, nil
+	return nil
 }
 
 // decodeInt accepts only YAML integers that fit an int. By default the
@@ -182,26 +270,46 @@ func Marshal(c Config) ([]byte, error) {
 		fmt.Fprintf(&b, "theme: %s\n", scalarString(string(c.Theme)))
 	}
 	writeThemes(&b, c.Themes)
-	fmt.Fprintf(&b, "grid:\n  columns: %d\n  row_height: %d\n", c.Grid.Columns, c.Grid.RowHeight)
-	if len(c.Panels) == 0 {
-		b.WriteString("panels: []\n")
+	if len(c.Layouts) == 0 {
+		if err := writeLayout(&b, c.Grid, c.Panels, ""); err != nil {
+			return nil, err
+		}
 		return []byte(b.String()), nil
 	}
-	b.WriteString("panels:\n")
-	for _, p := range c.Panels {
-		fmt.Fprintf(&b, "  - id: %s\n    plugin: %s\n", scalarString(p.ID), scalarString(p.Plugin))
-		if p.Enabled != nil {
-			fmt.Fprintf(&b, "    enabled: %t\n", *p.Enabled)
-		}
-		fmt.Fprintf(&b, "    x: %d\n    y: %d\n    w: %d\n    h: %d\n", p.X, p.Y, p.W, p.H)
-		if len(p.Settings) > 0 {
-			b.WriteString("    settings:\n")
-			if err := writeMap(&b, p.Settings, 6, "settings"); err != nil {
-				return nil, fmt.Errorf("panel %q: %w", p.ID, err)
-			}
+	fmt.Fprintf(&b, "layout: %s\n", scalarString(c.Layout))
+	b.WriteString("layouts:\n")
+	for _, l := range c.stored() {
+		fmt.Fprintf(&b, "  - name: %s\n", scalarString(l.Name))
+		if err := writeLayout(&b, l.Grid, l.Panels, "    "); err != nil {
+			return nil, fmt.Errorf("layout %q: %w", l.Name, err)
 		}
 	}
 	return []byte(b.String()), nil
+}
+
+// writeLayout writes a layout's grid and panels, each line indented by
+// indent.
+func writeLayout(b *strings.Builder, g Grid, panels []Panel, indent string) error {
+	fmt.Fprintf(b, "%sgrid:\n%s  columns: %d\n%s  row_height: %d\n", indent, indent, g.Columns, indent, g.RowHeight)
+	if len(panels) == 0 {
+		fmt.Fprintf(b, "%spanels: []\n", indent)
+		return nil
+	}
+	fmt.Fprintf(b, "%spanels:\n", indent)
+	for _, p := range panels {
+		fmt.Fprintf(b, "%s  - id: %s\n%s    plugin: %s\n", indent, scalarString(p.ID), indent, scalarString(p.Plugin))
+		if p.Enabled != nil {
+			fmt.Fprintf(b, "%s    enabled: %t\n", indent, *p.Enabled)
+		}
+		fmt.Fprintf(b, "%s    x: %d\n%s    y: %d\n%s    w: %d\n%s    h: %d\n", indent, p.X, indent, p.Y, indent, p.W, indent, p.H)
+		if len(p.Settings) > 0 {
+			fmt.Fprintf(b, "%s    settings:\n", indent)
+			if err := writeMap(b, p.Settings, len(indent)+6, "settings"); err != nil {
+				return fmt.Errorf("panel %q: %w", p.ID, err)
+			}
+		}
+	}
+	return nil
 }
 
 // Load reads the config at path. If the file does not exist, it writes
