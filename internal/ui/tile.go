@@ -93,9 +93,10 @@ type tile struct {
 	restart  Button
 	logs     Button
 	headSize image.Point
-	// menuEnd is the bottom of the head's ⋯ button, which the plugin
-	// popover stays below.
-	menuEnd int
+	// menuTop and menuEnd are the top and bottom of the head's ⋯
+	// button; the top resize edge stays above it, and the plugin
+	// popover below it.
+	menuTop, menuEnd int
 	// view is the grid's visible area, in the tile's coordinates, which
 	// the popovers stay inside.
 	view    image.Rectangle
@@ -337,9 +338,8 @@ func (t *tile) updateEdit(gtx layout.Context, edit editMode) {
 // accent line along the edges a resize under way moves.
 func (t *tile) resizeHandles(gtx layout.Context, th *theme.Theme) {
 	size := gtx.Constraints.Max
-	// The top edge is thinner, so it stays clear of the head's menu
-	// button, which is at least 4 dp from the top.
-	edge, top, corner := gtx.Dp(6), gtx.Dp(4), gtx.Dp(theme.Space16)
+	// The top edge is thinner, and stays above the head's menu button.
+	edge, top, corner := gtx.Dp(6), min(gtx.Dp(4), t.menuTop), gtx.Dp(theme.Space16)
 	areas := [len(handles)]image.Rectangle{
 		image.Rect(0, corner, edge, size.Y-corner),
 		image.Rect(corner, 0, size.X-corner, top),
@@ -472,8 +472,9 @@ func (t *tile) layoutHead(gtx layout.Context, th *theme.Theme, s pluginhost.Pane
 	}
 	name.at(gtx, image.Pt(pad+gripW, (headH-name.dims.Size.Y)/2))
 	x := width - pad - menu.dims.Size.X
-	menu.at(gtx, image.Pt(x, (headH-menu.dims.Size.Y)/2))
-	t.menuEnd = (headH + menu.dims.Size.Y) / 2
+	t.menuTop = (headH - menu.dims.Size.Y) / 2
+	menu.at(gtx, image.Pt(x, t.menuTop))
+	t.menuEnd = t.menuTop + menu.dims.Size.Y
 	if kind == kindStale {
 		x -= gap + tag.dims.Size.X
 		tag.at(gtx, image.Pt(x, (headH-tag.dims.Size.Y)/2))

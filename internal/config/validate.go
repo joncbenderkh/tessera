@@ -21,7 +21,8 @@ const (
 	maxColumns   = 24
 	minRowHeight = 150
 	maxRowHeight = 2000
-	maxRows      = 1000 // no panel reaches below this many rows
+	// MaxRows is the row no panel reaches below.
+	MaxRows = 1000
 )
 
 // Validate checks the config's internal consistency. Plugin settings are
@@ -82,8 +83,8 @@ func (c Config) Validate() error {
 			continue
 		}
 		// As above, without computing Y+H.
-		if p.Y >= maxRows || p.H > maxRows-p.Y {
-			errs = append(errs, fmt.Errorf("%s: y %d with h %d is out of range: panels end by row %d", name, p.Y, p.H, maxRows))
+		if p.Y >= MaxRows || p.H > MaxRows-p.Y {
+			errs = append(errs, fmt.Errorf("%s: y %d with h %d is out of range: panels end by row %d", name, p.Y, p.H, MaxRows))
 			continue
 		}
 		if !p.IsEnabled() {

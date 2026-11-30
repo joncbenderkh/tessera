@@ -95,7 +95,7 @@ func TestPlaceRefusesMissingAndDisabledPanels(t *testing.T) {
 
 func TestPlaceRefusesPastTheLastRow(t *testing.T) {
 	c := grid(t, "a 0 0 1 1", "b 0 1 1 1")
-	if err := c.Place("a", 0, 0, 1, maxRows); err == nil {
+	if err := c.Place("a", 0, 0, 1, MaxRows); err == nil {
 		t.Errorf("Place = %s, want an error", places(c))
 	}
 }
@@ -227,11 +227,11 @@ func TestSetEnabled(t *testing.T) {
 }
 
 func TestSetEnabledRefusesPastTheLastRow(t *testing.T) {
-	c := grid(t, "a 0 0 1 1", fmt.Sprintf("b 0 1 1 %d", maxRows-1))
+	c := grid(t, "a 0 0 1 1", fmt.Sprintf("b 0 1 1 %d", MaxRows-1))
 	if err := c.SetEnabled("a", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Place("b", 0, 0, 1, maxRows); err != nil {
+	if err := c.Place("b", 0, 0, 1, MaxRows); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.SetEnabled("a", true); err == nil {

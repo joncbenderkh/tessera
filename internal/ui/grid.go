@@ -313,6 +313,11 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	if rows > 0 {
 		height += rows*rowH + (rows-1)*gap
 	}
+	if g.Edit && columns >= cfg.Grid.Columns {
+		// Room to scroll the last panel out of the top, so a drag can
+		// reach the empty rows below it.
+		height += max(area.Y-2*pad, 0)
+	}
 
 	overflow := max(height-area.Y, 0)
 	g.offset += g.scroll.Update(gtx.Metric, gtx.Source, gtx.Now, gesture.Vertical,
@@ -386,16 +391,17 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		fewest.X = min(fewest.X, cfg.Grid.Columns)
 		// A panel Add panel made grows, but not while its tile is
 		// dragged: the drop would place it at its old size. A growth
-		// the host would refuse, as past the last row, waits for a
-		// layout that has room.
+		// with no room, as above the last row, waits for a layout that
+		// has room.
 		grow := func() {
 			if mode == editMove && g.grow[c.ID] && s.Info != nil && t.drag == dragNone {
-				if a, ok := grown(c, cfg.Grid.Columns, s.Info, fewest); ok {
+				switch a, smaller, room := grown(c, cells, cfg.Grid.Columns, s.Info, fewest); {
+				case !smaller:
+					delete(g.grow, c.ID)
+				case room:
 					if _, refused := landing(cfg, a.Cell); !refused {
 						growth = append(growth, a)
 					}
-				} else {
-					delete(g.grow, c.ID)
 				}
 			}
 		}
@@ -576,17 +582,37 @@ func keyChange(a Action) func(*config.Config) error {
 
 // grown is the ActionPlace that makes cell c, on a grid columns wide,
 // as large as its plugin's default size, from info, and fewest cells,
-// if it is smaller in either dimension. It moves left as far as the
-// grid's right edge needs.
-func grown(c Cell, columns int, info *tesserav1.DescribeResponse, fewest image.Point) (Action, bool) {
-	def := image.Pt(int(min(info.GetDefaultSize().GetColumns(), 24)), int(min(info.GetDefaultSize().GetRows(), 1000)))
+// and whether it is smaller than that in either dimension. It grows
+// where it is, moved left as far as the grid's right edge needs, if the
+// other cells leave room there; otherwise in the first place, in
+// reading order, that has room, so it pushes no panel down. With no
+// room above the last row, room is false: it waits.
+func grown(c Cell, cells []Cell, columns int, info *tesserav1.DescribeResponse, fewest image.Point) (a Action, smaller, room bool) {
+	def := image.Pt(int(min(info.GetDefaultSize().GetColumns(), 24)), int(min(info.GetDefaultSize().GetRows(), config.MaxRows)))
 	w := min(max(c.W, def.X, fewest.X), columns)
 	h := max(c.H, def.Y, fewest.Y)
 	if w == c.W && h == c.H {
-		return Action{}, false
+		return Action{}, false, false
 	}
-	to := Cell{ID: c.ID, X: min(c.X, columns-w), Y: c.Y, W: w, H: h}
-	return Action{Kind: ActionPlace, Panel: c.ID, Cell: to}, true
+	others := slices.DeleteFunc(slices.Clone(cells), func(d Cell) bool { return d.ID == c.ID })
+	// in is the index of a cell in to's way, or -1.
+	in := func(to Cell) int { return slices.IndexFunc(others, to.overlaps) }
+	place := func(to Cell) Action { return Action{Kind: ActionPlace, Panel: c.ID, Cell: to} }
+	here := Cell{ID: c.ID, X: min(c.X, columns-w), Y: c.Y, W: w, H: h}
+	if here.Y+h <= config.MaxRows && in(here) < 0 {
+		return place(here), true, true
+	}
+	for to := (Cell{ID: c.ID, W: w, H: h}); to.Y+h <= config.MaxRows; {
+		k := in(to)
+		if k < 0 {
+			return place(to), true, true
+		}
+		to.X = others[k].X + others[k].W // past the cell in the way
+		if to.X+w > columns {
+			to.X, to.Y = 0, to.Y+1
+		}
+	}
+	return Action{}, true, false
 }
 
 // dragTarget is where cell c goes when its tile is dragged by by px, by

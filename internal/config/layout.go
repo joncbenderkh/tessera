@@ -61,7 +61,7 @@ func (c *Config) Place(id string, x, y, w, h int) error {
 	p := &c.Panels[i]
 	p.W = min(max(w, 1), c.Grid.Columns)
 	p.X = min(max(x, 0), c.Grid.Columns-p.W)
-	p.H = min(max(h, 1), maxRows)
+	p.H = min(max(h, 1), MaxRows)
 	p.Y = max(y, 0)
 	pushDown(c.Panels, i)
 	return c.fits()
@@ -70,8 +70,8 @@ func (c *Config) Place(id string, x, y, w, h int) error {
 // fits reports a panel pushed past the last row.
 func (c *Config) fits() error {
 	for _, p := range c.Panels {
-		if p.IsEnabled() && p.Y+p.H > maxRows {
-			return fmt.Errorf("panel %q would end below row %d", p.ID, maxRows)
+		if p.IsEnabled() && p.Y+p.H > MaxRows {
+			return fmt.Errorf("panel %q would end below row %d", p.ID, MaxRows)
 		}
 	}
 	return nil
@@ -135,9 +135,12 @@ func (c *Config) Add(id, plugin string) error {
 // or down by dy, as the arrow keys do. A move up or down onto other
 // panels jumps past them, and only them: down, to just below them, with
 // any panels there moving down; up, to just above them if those cells
-// are free, or else onto their top row, with them moving down. A move
-// sideways onto other panels moves them down, as Place does. A panel at
-// the grid's edge stays.
+// are free, or else onto their top row, with them moving down. Like a
+// drop, a move pushes down every panel overlapping where it lands, so a
+// wide panel moving onto a tall one's top row pushes down the panels
+// beside it there too. A move sideways onto other panels moves them
+// down, as Place does. A panel at the grid's left, right or top edge
+// stays when moved past it.
 func (c *Config) Step(id string, dx, dy int) error {
 	i := slices.IndexFunc(c.Panels, func(p Panel) bool { return p.ID == id && p.IsEnabled() })
 	if i < 0 {

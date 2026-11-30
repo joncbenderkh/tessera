@@ -211,6 +211,26 @@ func TestDragTargetEdgesKeepTheLeastSize(t *testing.T) {
 	}
 }
 
+// Edit mode scrolls past the last panel, to the empty rows below it.
+func TestEditScrollsPastTheLastPanel(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		var r input.Router
+		cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 10)})
+		g := &Grid{Edit: edit}
+		frame(&r, g, cfg, live("a"), time.Now())
+		wheel := pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(700, 500), Scroll: f32.Pt(0, 100000)}
+		frame(&r, g, cfg, live("a"), time.Now(), wheel)
+		frame(&r, g, cfg, live("a"), time.Now())
+		bottom := g.placed["a"].Max.Y
+		if edit && bottom > 100 {
+			t.Errorf("in edit mode, a ends at %d px, want scrolled out of the top", bottom)
+		}
+		if !edit && bottom < 800 {
+			t.Errorf("out of edit mode, a ends at %d px, want at the window's bottom", bottom)
+		}
+	}
+}
+
 func TestEditClickIsNoMove(t *testing.T) {
 	var r input.Router
 	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
@@ -321,6 +341,15 @@ func TestEditResizeKeepsTheLeastSize(t *testing.T) {
 	if got := frame(&r, g, cfg, states, time.Now(), drag(corner, corner.Add(image.Pt(-349, 204)))...); !slices.Equal(got, want) {
 		t.Errorf("b dragged a row taller and a column narrower: %v, want %v", got, want)
 	}
+	// So do the left edge and the top left corner.
+	left := image.Pt(g.placed["a"].Min.X+3, g.placed["a"].Min.Y+250)
+	if got := frame(&r, g, cfg, states, time.Now(), drag(left, left.Add(image.Pt(349, 0)))...); len(got) != 0 {
+		t.Errorf("a dragged narrower by its left edge: %v", got)
+	}
+	topLeft := g.placed["a"].Min.Add(image.Pt(9, 9))
+	if got := frame(&r, g, cfg, states, time.Now(), drag(topLeft, topLeft.Add(image.Pt(349, 204)))...); len(got) != 0 {
+		t.Errorf("a dragged smaller by its top left corner: %v", got)
+	}
 }
 
 // A panel Add panel made grows to its plugin's default size and the
@@ -359,7 +388,9 @@ func TestAddedPanelGrows(t *testing.T) {
 		t.Error("no frame asked for to grow b")
 	}
 	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 2, 2), panel("b", 3, 0, 1, 1)})
-	want = []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 1, 0, 3, 1)}}
+	// b has no room to grow where it is, beside a, so it grows below a,
+	// pushing nothing down.
+	want = []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 0, 2, 3, 1)}}
 	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
 		t.Errorf("the frame after: %v, want %v", got, want)
 	}
@@ -379,11 +410,11 @@ func TestAddedPanelGrows(t *testing.T) {
 	}
 }
 
-// A growth the host would refuse, pushing a panel past the last row,
-// waits until the layout has room for it.
+// A growth with no room above the last row waits until the layout has
+// room for it.
 func TestAddedPanelGrowsWhenThereIsRoom(t *testing.T) {
 	var r input.Router
-	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 999)})
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 4, 999)})
 	g := &Grid{Edit: true}
 	g.Added("a")
 	states := needing("a")
@@ -393,10 +424,24 @@ func TestAddedPanelGrowsWhenThereIsRoom(t *testing.T) {
 	if !g.grow["a"] {
 		t.Fatal("a is no longer to grow")
 	}
-	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 998)})
-	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
+	// Room beside z, in the first place it fits.
+	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 999)})
+	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 1, 0, 2, 2)}}
 	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
 		t.Errorf("with room: %v, want %v", got, want)
+	}
+	// With room only by pushing z down, it waits.
+	g.Added("a")
+	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 4, config.MaxRows-2)})
+	if got := frame(&r, g, cfg, states, time.Now()); len(got) != 0 {
+		t.Errorf("with room only by pushing z down: %v", got)
+	}
+	// On the last row, with no room below it but room further up.
+	g.Added("a")
+	cfg = gridConfig([]config.Panel{panel("a", 0, config.MaxRows-1, 1, 1)})
+	want = []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
+	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
+		t.Errorf("on the last row: %v, want %v", got, want)
 	}
 }
 
