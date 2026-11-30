@@ -48,12 +48,27 @@ jobs:
         with:
           fetch-depth: 2
 
+      # A change of documentation alone (Markdown files, docs/, LICENSE)
+      # builds and tests nothing: no code embeds or reads them. The job
+      # still runs and passes, so the required checks report.
+      - name: Find what changed
+        id: scope
+        run: |
+          if git diff --name-only HEAD~1 HEAD | grep -qvE '(^docs/|\.md$|^LICENSE$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Only documentation changed; build and tests skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-go@v7
+        if: steps.scope.outputs.code == 'true'
         with:
           go-version: ${{ matrix.go-version }}
           go-version-file: ${{ matrix.go-version-file }}
 
       - name: Install Gio system packages
+        if: steps.scope.outputs.code == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -62,21 +77,25 @@ jobs:
             libffi-dev libxcursor-dev libxfixes-dev libvulkan-dev
 
       - name: Build
+        if: steps.scope.outputs.code == 'true'
         run: go build ./...
 
       - name: Build everything except the host without cgo
+        if: steps.scope.outputs.code == 'true'
         env:
           CGO_ENABLED: "0"
         run: go list -e ./... | grep -v '/cmd/tessera$' | xargs go build
 
       - name: Test
+        if: steps.scope.outputs.code == 'true'
         run: go test -race ./...
 
       - name: Vet
+        if: steps.scope.outputs.code == 'true'
         run: go vet ./...
 
       - name: Check formatting
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
@@ -84,11 +103,11 @@ jobs:
           fi
 
       - name: Staticcheck
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
       - name: Lint protocol
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         working-directory: proto
         run: |
           go run github.com/bufbuild/buf/cmd/buf@v1.74.0 lint
@@ -101,7 +120,7 @@ jobs:
       # HEAD~1 is the previous main because main takes only squash and
       # merge commits (rebase merging is off).
       - name: Check protocol for breaking changes
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         working-directory: proto
         run: |
           go run github.com/bufbuild/buf/cmd/buf@v1.74.0 breaking \
@@ -110,14 +129,14 @@ jobs:
             --against-config '{"version":"v2","modules":[{"path":"proto"}]}'
 
       - name: Check generated code is up to date
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         run: |
           go generate ./...
           git diff --exit-code
           test -z "$(git status --porcelain)"
 
       - name: Check SPDX headers
-        if: matrix.lint
+        if: matrix.lint && steps.scope.outputs.code == 'true'
         run: |
           missing=0
           for f in $(git ls-files '*.go' '*.proto'); do
