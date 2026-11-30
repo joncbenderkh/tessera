@@ -86,10 +86,9 @@ panels must not overlap; disabled panels may overlap anything.
 
 ### Grid
 
-Each enabled panel keeps its column, `x`, but rises into any rows left
-free above it, by disabled panels, removed ones, or rows left empty, so
-the grid has no gaps for them. Panels are placed in the order of their
-`y`, then their `x`, so a panel never passes one above it.
+Each enabled panel is shown where its `x` and `y` put it. Rows and
+cells the file leaves free, as a disabled or removed panel does, stay
+free: nothing moves up into them.
 
 Narrow windows show fewer columns: at most two at 1000 dp (logical
 pixels) or less, and one at 560 dp or less. No window shows a column
@@ -97,10 +96,11 @@ narrower than 200 dp, so many columns need a wide window: 1440 dp shows
 at most six. Large text widens that minimum to what a failed panel's
 Restart and Logs buttons need side by side. With fewer columns than
 the config, the panels flow left to right and top to bottom in that
-order, each at most as wide as the window's columns, and keep their
-heights. Plugins are told both the size in the config and the size
-they are shown at, and are configured again when a window's width
-changes the second. Arranging panels freely is #36.
+order of their `y` and then `x`, without the gaps, each at most as
+wide as the window's columns, and keep their heights. Plugins are told
+both the size in the config and the size they are shown at, and are
+configured again when a window's width changes the second. A separate
+arrangement per window width is TESS-12.
 
 A plugin can ask for a least size: the room its view needs, which the
 host turns into cells for the row height and column width at the time.
@@ -187,32 +187,33 @@ after removing them.
 **Edit layout** in the window header switches edit mode on, and
 **Done editing** switches it off. Each change is saved at once.
 
-- Drag a panel by its head to move it, or by the handle in its bottom
-  right corner to resize it; the grid shows where it will go, in the
-  error colour if it cannot go there, as past the last row. The
-  panels in its way move below it, and a panel dragged down onto
-  another trades places with it. The grid is then compacted, as above,
-  and saved with the rows it shows, so `y` matches the window until a
-  panel is disabled: the ones below it keep their `y` in the file.
+- Drag a panel by its head to move it anywhere on the grid, or by any
+  edge or corner to resize it from that side; it snaps to whole cells,
+  and the grid shows where it will go, in the error colour if it
+  cannot go there, as past the last row. It stays where it is dropped,
+  gaps and all. The panels in its way move down just below it, and
+  any those push into move down in turn; no other panel moves.
   A drag reaches only the rows in view: the grid does not scroll by
   itself, though the mouse wheel scrolls it during a drag, and a drag
   ends with no change if its panel scrolls out of view, or on Escape.
   The arrow keys move a panel further.
 - With a panel's head focused (click it, or Tab to it), the arrow keys
-  move it a column sideways or past the next panel up or down, and
-  Shift with the arrow keys makes it wider, narrower, taller, or
-  shorter. Moving up or down trades places with that panel; moving
-  sideways or growing wider, like dragging, moves the panels in its
-  way below it, and the panel itself below one that starts above it
-  in its new columns.
+  move it one cell, and Shift with the arrow keys makes it wider,
+  narrower, taller, or shorter from its top left corner. Moving up or
+  down onto other panels jumps past them, and only them: down, to just
+  below them, pushing down any panels there; up, to just above them if
+  those cells are free, or else onto their top row, pushing them down.
+  Moving sideways or growing, like dragging, moves the panels in its
+  way down.
 - Neither a drag nor the keys make a panel smaller than its plugin
   asks for; one smaller already, as the file can make it, can grow
   but not shrink.
 - **Disable panel** in a panel's menu, in edit mode or not, sets
   `enabled: false`, with an Undo in the message that follows, for the
   panel disabled last. In edit mode, the bar above the grid has an
-  **Enable** button for each disabled panel, which puts it back where
-  it was; past four of them, the first three keep theirs and
+  **Enable** button for each disabled panel, which puts it back at its
+  `x` and `y`, moving the panels now in its way down, as a drop does.
+  Past four disabled panels, the first three keep their buttons and
   **Enable…** lists the rest. The buttons keep to one line, so in a
   narrow window fewer get a button of their own.
 - **Add panel…** in that bar lists the plugins installed in the plugins

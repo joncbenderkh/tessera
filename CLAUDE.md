@@ -275,8 +275,9 @@ polled panel whose Render fails as stale, and passes input events on
 (#14). The window has its header (app name, a single "Default" layout,
 plugin status, the Edit layout toggle, and a theme toggle), dark and
 light themes saved in the config, and toast and dialog primitives
-(#9). The grid lays the enabled panels out, compacted upward and
-flowed into fewer columns in narrow windows, as tiles with a title,
+(#9). The grid lays the enabled panels out where the config puts
+them, gaps kept (TESS-2), and flowed into fewer columns in narrow
+windows, as tiles with a title,
 the plugin on hover, an options menu (Configure… and Disable panel),
 and a body for starting and failed panels, with Restart and Logs;
 config changes apply live (#10). A
@@ -291,9 +292,11 @@ from iCalendar feeds, from URLs or files, read-only (#21), and a world
 clock shows up to four time zones (#50). The month panel shows the
 current month with today highlighted (#51). The system panels system,
 disk, network, and processes (#20) read /proc directly
-and through gopsutil. Edit mode moves and resizes panels by dragging
-or with the arrow keys, disables them with an Undo, re-enables them
-and adds panels from a bar above the grid, and saves each change at
+and through gopsutil. Edit mode moves panels freely, snapped to
+cells, and resizes them by any edge or corner, by dragging or with
+the arrow keys, pushing the panels in the way down (TESS-2); it
+disables them with an Undo, re-enables them and adds panels from a
+bar above the grid, and saves each change at
 once (#15). `go run ./cmd/build` builds the host and installs every
 plugin, and the host's `--plugins` flag loads them from another
 directory. Plugins declare the least body their views need, which
