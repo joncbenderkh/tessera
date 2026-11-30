@@ -120,7 +120,10 @@ dialogs). Edit mode must be able to re-enable any disabled panel.
 - `internal/config`: loading, validating, saving, and watching the user
   config, the layout and settings changes the window makes
   (`layout.go`), and checking settings against a plugin's config schema
-  (`schema.go`).
+  (`schema.go`). Every change to a config, from the window, its
+  preview, a reload's replay or a save, goes through `Edit`
+  (`edit.go`), which copies the config, validates the result and says
+  whether it changed; mutators change the copy in place.
 - `internal/ui`: the host-owned UI drawn with Gio: the window header
   and its status's list of the panels needing attention (`status.go`),
   the grid and its tiles (placement in `Arrange`, the menu, the
