@@ -53,7 +53,7 @@ func TestSettingsTried(t *testing.T) {
 			w, layouts, applied := configureWindow(t)
 			var d ui.ConfigDialog
 			d.Open("a", "clock", `{"type": "object", "properties": {"timezone": {"type": "string"}}}`, nil)
-			w.settingsTried(&d, tried{panel: "a", plugin: "clock", settings: utc, err: tc.err})
+			w.settingsTried(&d, tried{layout: config.DefaultLayout, panel: "a", plugin: "clock", settings: utc, err: tc.err})
 			if d.IsOpen() == tc.saved {
 				t.Errorf("open %v after %v", d.IsOpen(), tc.err)
 			}
@@ -77,10 +77,10 @@ func TestSettingsTried(t *testing.T) {
 // meanwhile keeps the dialog open.
 func TestSetSettingsUnchanged(t *testing.T) {
 	w, layouts, applied := configureWindow(t)
-	if err := w.setSettings(tried{panel: "a", plugin: "clock", settings: config.Settings{}}); err != nil {
+	if err := w.setSettings(tried{layout: config.DefaultLayout, panel: "a", plugin: "clock", settings: config.Settings{}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.setSettings(tried{panel: "z"}); !errors.Is(err, config.ErrNoPanel) {
+	if err := w.setSettings(tried{layout: config.DefaultLayout, panel: "z"}); !errors.Is(err, config.ErrNoPanel) {
 		t.Errorf("unknown panel: %v", err)
 	}
 	layouts.wait()
@@ -133,7 +133,7 @@ func TestStaleSaveRefused(t *testing.T) {
 			var d ui.ConfigDialog
 			d.Open("a", "clock", `{"type": "object", "properties": {"timezone": {"type": "string"}}}`, nil)
 			change(&w.cfg.Panels[0])
-			tr := tried{panel: "a", plugin: "clock", settings: utc}
+			tr := tried{layout: config.DefaultLayout, panel: "a", plugin: "clock", settings: utc}
 			if !w.changedSince(tr) {
 				t.Error("changedSince missed the change")
 			}
@@ -146,6 +146,23 @@ func TestStaleSaveRefused(t *testing.T) {
 				t.Errorf("reconfigured %v, want [a]", reconfigured)
 			}
 		})
+	}
+}
+
+// A save refused as another layout is shown since leaves that layout's
+// panel with the same id alone.
+func TestStaleSaveInAnotherLayout(t *testing.T) {
+	w, _, _ := configureWindow(t)
+	var reconfigured []string
+	w.reconfigure = func(id string) { reconfigured = append(reconfigured, id) }
+	var d ui.ConfigDialog
+	d.Open("a", "clock", `{"type": "object", "properties": {"timezone": {"type": "string"}}}`, nil)
+	if err := w.cfg.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	w.settingsTried(&d, tried{layout: config.DefaultLayout, panel: "a", plugin: "clock", settings: config.Settings{"timezone": "UTC"}})
+	if !d.IsOpen() || len(reconfigured) != 0 {
+		t.Errorf("open %v, reconfigured %v, want the dialog open and none", d.IsOpen(), reconfigured)
 	}
 }
 
@@ -168,7 +185,7 @@ func TestStaleSaveRefusedAsWritten(t *testing.T) {
 	if err := config.Update(layouts.path, func(c *config.Config) error { return c.SetSettings("a", hour12) }); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.setSettings(tried{panel: "a", plugin: "clock", settings: config.Settings{"timezone": "UTC"}}); err != nil {
+	if err := w.setSettings(tried{layout: config.DefaultLayout, panel: "a", plugin: "clock", settings: config.Settings{"timezone": "UTC"}}); err != nil {
 		t.Fatal(err)
 	}
 	layouts.wait()
@@ -182,5 +199,20 @@ func TestStaleSaveRefusedAsWritten(t *testing.T) {
 	}
 	if saved, _ := readConfig(t, layouts); !reflect.DeepEqual(saved.Panels[0].Settings, hour12) {
 		t.Errorf("file has settings %v, want %v", saved.Panels[0].Settings, hour12)
+	}
+}
+
+// A panel with the same id in another layout is another panel.
+func TestChangedInAnotherLayout(t *testing.T) {
+	cfg := layoutConfig()
+	tr := tried{layout: config.DefaultLayout, panel: "a", plugin: "clock"}
+	if changedIn(cfg, tr) {
+		t.Fatal("changed with the same layout shown")
+	}
+	if err := cfg.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	if !changedIn(cfg, tr) {
+		t.Error("not changed with another layout shown, whose panel a is a copy")
 	}
 }

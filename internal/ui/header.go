@@ -6,20 +6,24 @@ import (
 	"image"
 	"image/color"
 	"time"
+	"unicode"
 
+	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"github.com/joncbenderkh/tessera/internal/config"
 	"github.com/joncbenderkh/tessera/internal/ui/theme"
 )
 
 // Window widths, in dp, at or below which the chrome tightens: Compact
 // shows the plugin status as its dot alone, Narrow drops the layout
-// selector.
+// selector unless the config has more than one layout.
 const (
 	Compact unit.Dp = 1000
 	Narrow  unit.Dp = 560
@@ -27,10 +31,6 @@ const (
 
 // HeaderHeight is the window header's height at normal text sizes.
 const HeaderHeight unit.Dp = 58
-
-// LayoutName is the layout selector's one entry until the config has
-// layout profiles.
-const LayoutName = "Default"
 
 // Header is the window header: the app name, the layout selector, the
 // plugin status, and the Edit layout and theme toggles. The caller reads
@@ -40,6 +40,14 @@ type Header struct {
 	Edit   Button
 	Theme  Button
 	Status Button
+
+	// Layouts names the config's layouts, and Shown the one shown. With
+	// more than one, the selector is a menu of them.
+	Layouts []string
+	Shown   string
+
+	layouts popover // the selector's menu
+	chosen  string  // the layout the menu chose in the last Layout
 
 	// NextTheme names the theme Theme switches to, and NextDark says
 	// whether it is dark, which picks Theme's icon. Without a name, it
@@ -88,7 +96,8 @@ func fitHeader(width unit.Dp) headerFit {
 // HeaderHeight tall, or taller if a large text scale needs it. When its
 // items do not fit across, it drops, in turn, the layout selector, the
 // plugin status's text (keeping its dot), the app name (keeping the
-// mark), and Edit's label (keeping an icon).
+// mark), and Edit's label (keeping an icon). With more than one layout
+// the selector stays, the last to give way: its name is cut short.
 func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layout.Dimensions {
 	fit := fitHeader(widthDp(gtx))
 	pad, gap, endGap := gtx.Dp(fit.pad), gtx.Dp(fit.gap), gtx.Dp(fit.endGap)
@@ -118,9 +127,36 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 	// Each variant is laid out; only the ones placed are drawn.
 	brandFull := record(gtx, func(gtx layout.Context) layout.Dimensions { return brand(gtx, th, true) })
 	brandMark := record(gtx, func(gtx layout.Context) layout.Dimensions { return brand(gtx, th, false) })
-	sel := record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(theme.Space8).Layout(gtx, label(th, LayoutName, theme.TextSmall, th.Fg, theme.Body).Layout)
-	})
+	h.chosen = ""
+	if h.Shown == "" {
+		h.Shown = config.DefaultLayout
+	}
+	menu := len(h.Layouts) > 1
+	if !menu || !gtx.Enabled() {
+		h.layouts.open = false
+	}
+	if name, keyed, ok := h.layouts.update(gtx); ok && menu {
+		h.chosen = name
+		if keyed {
+			gtx.Execute(key.FocusCmd{Tag: &h.layouts.button.Clickable})
+		}
+	}
+	// selector is the selector with the layout's name cut to its first
+	// n characters, or whole if n is negative.
+	selector := func(n int) recorded {
+		name := cutName(h.Shown, n)
+		return record(gtx, func(gtx layout.Context) layout.Dimensions {
+			if menu {
+				h.layouts.button.Description = "Layout " + h.Shown + ": choose another"
+				h.layouts.button.Content = func(gtx layout.Context, fg color.NRGBA) layout.Dimensions {
+					return withCaret(gtx, th, name, fg)
+				}
+				return h.layouts.button.Layout(gtx, th, name)
+			}
+			return layout.UniformInset(theme.Space8).Layout(gtx, label(th, name, theme.TextSmall, th.Fg, theme.Body).Layout)
+		})
+	}
+	sel := selector(-1)
 	h.Status.Bare, h.Status.Description = true, "Panels needing attention"
 	h.Status.Content = func(gtx layout.Context, _ color.NRGBA) layout.Dimensions { return statusLine(gtx, th, status) }
 	stat := record(gtx, func(gtx layout.Context) layout.Dimensions { return h.Status.Layout(gtx, th, status.Text) })
@@ -132,7 +168,10 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 	editIcon := record(gtx, func(gtx layout.Context) layout.Dimensions { return h.Edit.Layout(gtx, th, "") })
 	themeBtn := record(gtx, func(gtx layout.Context) layout.Dimensions { return h.Theme.Layout(gtx, th, glyph) })
 
-	showSel, showStatus, showName, showEditText := fit.selector, fit.status, true, true
+	// With more than one layout, the selector is how to switch, so it
+	// stays, its name cut short if need be, once the rest has given way.
+	showSel, showStatus, showName, showEditText := fit.selector || menu, fit.status, true, true
+	cut := len([]rune(h.Shown))
 	var left, end []recorded
 	divider := gtx.Dp(1)
 	for {
@@ -165,7 +204,7 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 		}
 		switch {
 		case need <= width:
-		case showSel:
+		case showSel && !menu:
 			showSel = false
 			continue
 		case showStatus:
@@ -176,6 +215,10 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 			continue
 		case showEditText:
 			showEditText = false
+			continue
+		case showSel && cut > 1:
+			cut--
+			sel = selector(cut)
 			continue
 		}
 		break
@@ -204,6 +247,9 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 		fillRect(gtx, image.Rect(x, (size.Y-d)/2, x+divider, (size.Y+d)/2), th.Border)
 		x += divider + gap
 		place(sel, x)
+		h.layouts.anchor = h.placed[len(h.placed)-1]
+	} else {
+		h.layouts.open = false
 	}
 	ex := size.X - pad
 	for i := len(end) - 1; i >= 0; i-- {
@@ -215,8 +261,67 @@ func (h *Header) Layout(gtx layout.Context, th *theme.Theme, status Status) layo
 	h.themeAt = h.placed[len(h.placed)-len(end)]
 	// The status is the first of the end's items.
 	h.statusAt = h.placed[len(h.placed)-1]
+	h.layouts.left = true
+	if menu {
+		h.layouts.layout(gtx, th, h.Layouts)
+	}
 	return layout.Dimensions{Size: size}
 }
+
+// withCaret draws name and, after it, a small downward triangle that
+// marks a menu, drawn rather than set as ▾, which the embedded font
+// lacks.
+func withCaret(gtx layout.Context, th *theme.Theme, name string, fg color.NRGBA) layout.Dimensions {
+	text := recordLabel(gtx, th, name, theme.TextBase, fg, theme.Body)
+	gap, w := gtx.Dp(6), gtx.Dp(8)
+	h := w / 2
+	size := image.Pt(text.dims.Size.X+gap+w, text.dims.Size.Y)
+	text.at(gtx, image.Point{})
+	x, y := float32(text.dims.Size.X+gap), float32((size.Y-h)/2)
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(f32.Pt(x, y))
+	p.LineTo(f32.Pt(x+float32(w), y))
+	p.LineTo(f32.Pt(x+float32(w)/2, y+float32(h)))
+	p.Close()
+	paint.FillShape(gtx.Ops, fg, clip.Outline{Path: p.End()}.Op())
+	return layout.Dimensions{Size: size, Baseline: text.dims.Baseline}
+}
+
+// cutName is name cut to its first n characters, less any that would
+// part a character from the marks or joiners that go with it, and an
+// ellipsis; name whole if n is negative or it is no longer.
+func cutName(name string, n int) string {
+	r := []rune(name)
+	if n < 0 || n >= len(r) {
+		return name
+	}
+	regional := func(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
+	skin := func(r rune) bool { return r >= 0x1F3FB && r <= 0x1F3FF }
+	for n > 1 && (unicode.In(r[n], unicode.Mn, unicode.Me, unicode.Cf) || r[n-1] == '\u200d' || skin(r[n])) {
+		n--
+	}
+	// Not inside a flag, a pair of regional indicators: those before
+	// the cut pair up from the start of their run.
+	run := 0
+	for i := n - 1; i >= 0 && regional(r[i]); i-- {
+		run++
+	}
+	if run%2 == 1 && n > 1 {
+		n--
+	}
+	return string(r[:n]) + "…"
+}
+
+// LayoutChosen is the layout the selector's menu chose in the last
+// Layout, if it chose one.
+func (h *Header) LayoutChosen() (string, bool) { return h.chosen, h.chosen != "" }
+
+// MenuShown reports whether the selector's menu is open.
+func (h *Header) MenuShown() bool { return h.layouts.open }
+
+// CloseMenu closes the selector's menu.
+func (h *Header) CloseMenu() { h.layouts.open = false }
 
 // TipFor is how long the theme toggle's tip stays up.
 const TipFor = 5 * time.Second

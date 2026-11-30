@@ -38,6 +38,9 @@ import (
 // Escape close it; a click outside does not, so edits are not lost.
 type ConfigDialog struct {
 	Panel, Plugin string
+	// Title and Subtitle, if set after Open, replace "Configure" and
+	// the panel's plugin above the form.
+	Title, Subtitle string
 	// Original is the settings the dialog opened with, to tell whether
 	// the file has changed them since.
 	Original config.Settings
@@ -545,9 +548,13 @@ func (d *ConfigDialog) content(gtx layout.Context, th *theme.Theme) layout.Dimen
 	width := gtx.Constraints.Max.X
 	foot := record(gtx, func(gtx layout.Context) layout.Dimensions { return d.foot(gtx, th) })
 	head := record(gtx, func(gtx layout.Context) layout.Dimensions {
-		title := label(th, "Configure "+d.Panel, theme.TextDialog, th.Fg, font.Font{Typeface: theme.Body.Typeface, Weight: font.Bold})
+		titleText, subText := "Configure "+d.Panel, "Plugin "+d.Plugin
+		if d.Title != "" {
+			titleText, subText = d.Title, d.Subtitle
+		}
+		title := label(th, titleText, theme.TextDialog, th.Fg, font.Font{Typeface: theme.Body.Typeface, Weight: font.Bold})
 		title.MaxLines = 2
-		sub := label(th, "Plugin "+d.Plugin, theme.TextSmall, th.Muted, theme.Body)
+		sub := label(th, subText, theme.TextSmall, th.Muted, theme.Body)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Bottom: 10}.Layout(gtx, title.Layout)

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"os"
@@ -42,13 +43,36 @@ type layoutChange func(*config.Config) error
 // edited is cfg with change applied, leaving cfg as it was.
 func edited(cfg config.Config, change layoutChange) (config.Config, error) {
 	cfg.Panels = slices.Clone(cfg.Panels)
+	cfg.Layouts = slices.Clone(cfg.Layouts)
 	err := change(&cfg)
 	return cfg, err
 }
 
 // changeFor is the layout change that a, from the grid or the edit bar,
-// asks for of cfg, or nil if a is not one.
+// asks for of cfg, or nil if a is not one. A change to the layout cfg
+// shows, or to its panels, is refused if the file it is written to, or
+// a reload it is replayed on, shows another: a panel with the same id
+// there is another panel.
 func changeFor(a ui.Action, cfg config.Config) layoutChange {
+	change := changeIn(a, cfg)
+	switch a.Kind {
+	case ui.ActionShowLayout, ui.ActionDeleteLayout:
+		return change
+	}
+	if change == nil {
+		return nil
+	}
+	shown := cmp.Or(a.Origin, cfg.ShownLayout())
+	return func(c *config.Config) error {
+		if c.ShownLayout() != shown {
+			return fmt.Errorf("layout %q is no longer the one shown", shown)
+		}
+		return change(c)
+	}
+}
+
+// changeIn is changeFor without the check of the layout shown.
+func changeIn(a ui.Action, cfg config.Config) layoutChange {
 	switch a.Kind {
 	case ui.ActionPlace:
 		return func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) }
@@ -68,6 +92,27 @@ func changeFor(a ui.Action, cfg config.Config) layoutChange {
 			id = cfg.NewID(a.Plugin)
 		}
 		return func(c *config.Config) error { return c.Add(id, a.Plugin) }
+	case ui.ActionShowLayout:
+		return func(c *config.Config) error { return c.ShowLayout(a.Layout) }
+	case ui.ActionAddLayout:
+		return func(c *config.Config) error { return c.AddLayout(a.Layout) }
+	case ui.ActionRenameLayout:
+		return func(c *config.Config) error { return c.RenameLayout(a.Layout) }
+	case ui.ActionDeleteLayout:
+		// The layout the window shows, which the file may no longer
+		// show: deleting another is refused.
+		return func(c *config.Config) error {
+			if c.ShownLayout() != a.Layout {
+				return fmt.Errorf("layout %q is no longer the one shown", a.Layout)
+			}
+			return c.DeleteLayout()
+		}
+	case ui.ActionRestoreLayout:
+		if a.Restore == nil {
+			return nil
+		}
+		l, at := *a.Restore, a.At
+		return func(c *config.Config) error { return c.InsertLayout(l, at) }
 	}
 	return nil
 }
@@ -218,10 +263,11 @@ func (s *layoutSaver) replay(r reload) config.Config {
 	return withChanges(r.cfg, s.since(r.seen))
 }
 
-// sameGrid reports whether next has the panels cfg has: a change to it
-// changes nothing in the grid.
+// sameGrid reports whether next has the layouts cfg has, and shows the
+// same one: a change to it changes nothing in the grid.
 func sameGrid(cfg, next config.Config) bool {
-	return reflect.DeepEqual(next.Panels, cfg.Panels)
+	return reflect.DeepEqual(next.Panels, cfg.Panels) && next.Grid == cfg.Grid &&
+		next.Layout == cfg.Layout && reflect.DeepEqual(next.Layouts, cfg.Layouts)
 }
 
 // withChanges is cfg with the changes in turn, skipping those that no
@@ -260,6 +306,7 @@ func reloaded(c config.Config, err error, layouts *layoutSaver, apply func(confi
 // in the window, which go to the plugins and the file.
 type windowConfig struct {
 	cfg       config.Config
+	before    config.Config                    // cfg before the latest change
 	theme     config.Theme                     // the theme showing
 	fileTheme config.Theme                     // the theme the config file held at the latest reload
 	look      int                              // counts changes to the theme showing or its colours
@@ -270,6 +317,9 @@ type windowConfig struct {
 	themes    *themeSaver
 	toast     *ui.Toaster
 	apply     func(config.Config) // gives the plugins a config
+	// renamed, if set, tells the plugins that the layout shown, named
+	// old, is named new, before they are given the config so renamed.
+	renamed func(old, new string)
 	// reconfigure has the panel's plugin configured again from the
 	// config, as after a trial whose settings were not saved.
 	reconfigure func(id string)
@@ -378,6 +428,17 @@ const contrastToast = "contrast"
 // is taken first, and none applied until this change is, so the
 // plugins are not given a config older than the one they run.
 func (w *windowConfig) change(a ui.Action) bool {
+	changed, err := w.tryChange(a)
+	if err != nil {
+		w.toast.Show("Layout not changed: " + err.Error())
+	}
+	return changed
+}
+
+// tryChange is change, returning the error that refused the change
+// rather than showing it. w.before is the config the change was made
+// to, after the reload it took.
+func (w *windowConfig) tryChange(a ui.Action) (bool, error) {
 	applyMu.Lock()
 	defer applyMu.Unlock()
 	w.takeReloadLocked()
@@ -387,13 +448,15 @@ func (w *windowConfig) change(a ui.Action) bool {
 	c := changeFor(a, w.cfg)
 	next, err := edited(w.cfg, c)
 	if err != nil {
-		w.toast.Show("Layout not changed: " + err.Error())
-		return false
+		return false, err
 	}
 	if sameGrid(w.cfg, next) {
-		return false
+		return false, nil
 	}
-	w.cfg = next
+	w.before, w.cfg = w.cfg, next
+	if old, now := w.before.ShownLayout(), w.cfg.ShownLayout(); a.Kind == ui.ActionRenameLayout && old != now && w.renamed != nil {
+		w.renamed(old, now)
+	}
 	w.layouts.save(c)
 	w.apply(w.cfg)
 	if a.Kind == ui.ActionAdd && w.added != nil {
@@ -402,5 +465,5 @@ func (w *windowConfig) change(a ui.Action) bool {
 	// The frame under way drew the old layout, and a change that starts
 	// or stops no plugin brings no other frame.
 	w.redraw()
-	return true
+	return true, nil
 }

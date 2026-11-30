@@ -446,3 +446,118 @@ func TestDialogFitsShortBody(t *testing.T) {
 		t.Fatalf("a two-line body adds %d px, want it sized to its lines", short-empty)
 	}
 }
+
+// With more than one layout, the selector is a menu of them.
+func TestHeaderLayoutMenu(t *testing.T) {
+	var r input.Router
+	h := Header{Layouts: []string{"Default", "Focus"}, Shown: "Default"}
+	frame := func(events ...event.Event) {
+		for _, e := range events {
+			r.Queue(e)
+		}
+		gtx := context(&r, image.Pt(1440, 900), time.Now())
+		h.Layout(gtx, testTheme, Status{})
+		r.Frame(gtx.Ops)
+	}
+	frame()
+	sel := h.placed[1]
+	frame(click(sel.Min.Add(sel.Size().Div(2)))...)
+	frame()
+	if !h.MenuShown() || h.layouts.box.Empty() {
+		t.Fatal("the selector did not open its menu")
+	}
+	if h.layouts.box.Min.X != sel.Min.X {
+		t.Errorf("menu at x %d, want lined up with the selector at %d", h.layouts.box.Min.X, sel.Min.X)
+	}
+	frame(click(h.layouts.box.Min.Add(image.Pt(20, 6+32+16)))...)
+	if name, ok := h.LayoutChosen(); !ok || name != "Focus" {
+		t.Errorf("LayoutChosen = %q, %t, want Focus", name, ok)
+	}
+	frame()
+	if _, ok := h.LayoutChosen(); ok || h.MenuShown() {
+		t.Error("the choice or the menu stayed")
+	}
+
+	// With one layout, the selector names it and opens nothing.
+	h = Header{Layouts: []string{"Home"}, Shown: "Home"}
+	frame()
+	frame(click(h.placed[1].Min.Add(image.Pt(5, 5)))...)
+	frame()
+	if h.MenuShown() {
+		t.Error("a menu opened with one layout")
+	}
+}
+
+// In a narrow window the selector stays, with more than one layout,
+// its name cut short once the rest has given way.
+func TestHeaderLayoutMenuNarrow(t *testing.T) {
+	var r input.Router
+	long := "A layout with a rather long name, 40 ch"
+	for _, w := range []int{1440, 520, 300} {
+		h := Header{Layouts: []string{long, "Focus"}, Shown: long}
+		gtx := context(&r, image.Pt(w, 900), time.Now())
+		h.Layout(gtx, testTheme, Status{Text: "3 panels"})
+		if len(h.placed) < 2 || h.placed[1].Max.X > h.themeAt.Min.X {
+			t.Errorf("at %d: no selector, or one over the end's items: %v", w, h.placed)
+		}
+		r.Frame(gtx.Ops)
+	}
+	// With one layout, a narrow window drops it, as before.
+	h := Header{Layouts: []string{"Home"}, Shown: "Home"}
+	h.Layout(context(&r, image.Pt(520, 900), time.Now()), testTheme, Status{})
+	if len(h.placed) != 4 {
+		t.Errorf("at 520 with one layout: %d items, want the selector dropped", len(h.placed))
+	}
+}
+
+// A layout chosen with the keyboard leaves the focus on the selector.
+func TestHeaderLayoutMenuKeys(t *testing.T) {
+	var r input.Router
+	h := Header{Layouts: []string{"Default", "Focus"}, Shown: "Focus"}
+	frame := func(events ...event.Event) {
+		for _, e := range events {
+			r.Queue(e)
+		}
+		gtx := context(&r, image.Pt(1440, 900), time.Now())
+		h.Layout(gtx, testTheme, Status{})
+		r.Frame(gtx.Ops)
+	}
+	frame()
+	r.Source().Execute(key.FocusCmd{Tag: &h.layouts.button.Clickable})
+	frame(pressKey(key.NameReturn)...)
+	frame()
+	if !h.MenuShown() {
+		t.Fatal("Return did not open the menu")
+	}
+	frame(pressKey(key.NameReturn)...)
+	if name, ok := h.LayoutChosen(); !ok || name != "Default" {
+		t.Fatalf("LayoutChosen = %q, %t, want Default", name, ok)
+	}
+	frame()
+	if !r.Source().Focused(&h.layouts.button.Clickable) {
+		t.Error("the focus left the selector")
+	}
+}
+
+// A name cut short keeps a character's marks with it.
+func TestCutName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		n    int
+		want string
+	}{
+		{"Workspace", -1, "Workspace"},
+		{"Workspace", 4, "Work…"},
+		{"Work", 4, "Work"},
+		{"e\u0301e\u0301e\u0301", 3, "e\u0301…"},   // not between e and its acute
+		{"ab\U0001F469\u200d\U0001F4BB", 3, "ab…"}, // not in a joined emoji
+		{"ab\U0001F469\u200d\U0001F4BB", 4, "ab…"},
+		{"ab\U0001F44D\U0001F3FDc", 3, "ab…"}, // not between a thumb and its skin tone
+		{"ab\U0001F1E9\U0001F1EAc", 3, "ab…"}, // not inside a flag
+		{"ab\U0001F1E9\U0001F1EAc", 4, "ab\U0001F1E9\U0001F1EA…"},
+	} {
+		if got := cutName(tc.name, tc.n); got != tc.want {
+			t.Errorf("cutName(%q, %d) = %q, want %q", tc.name, tc.n, got, tc.want)
+		}
+	}
+}

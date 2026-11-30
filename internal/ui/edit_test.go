@@ -597,8 +597,8 @@ func TestEditBar(t *testing.T) {
 		return actions
 	}
 	layoutBar()
-	if len(b.boxes) != 2 {
-		t.Fatalf("%d buttons, want Enable notes and Add panel", len(b.boxes))
+	if len(b.boxes) != 3 {
+		t.Fatalf("%d buttons, want Enable notes, Layout… and Add panel", len(b.boxes))
 	}
 	center := func(r image.Rectangle) image.Point { return r.Min.Add(r.Size().Div(2)) }
 	if actions := layoutBar(click(center(b.boxes[0]))...); !slices.Equal(actions, []Action{{Kind: ActionEnable, Panel: "notes"}}) {
@@ -692,8 +692,8 @@ func TestEditBarEnableKeepsTheFocus(t *testing.T) {
 	}
 }
 
-// A choice from Enable… by key leaves the focus on Enable…, or on Add
-// panel once Enable… goes with it.
+// A choice from Enable… by key leaves the focus on Enable…, or on
+// Layout…, in its place, once Enable… goes with it.
 func TestEditBarEnableMenuKeepsTheFocus(t *testing.T) {
 	var panels []config.Panel
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
@@ -723,8 +723,8 @@ func TestEditBarEnableMenuKeepsTheFocus(t *testing.T) {
 	}
 	cfg.Panels[3].Enabled = nil
 	layoutBar()
-	if !r.Source().Focused(&b.add.button.Clickable) {
-		t.Error("Add panel… not focused once Enable… went")
+	if !r.Source().Focused(&b.lay.button.Clickable) {
+		t.Error("Layout…, now where Enable… was, not focused once Enable… went")
 	}
 }
 
@@ -895,6 +895,51 @@ func TestEditBarSmallWindow(t *testing.T) {
 	}
 }
 
+// Layout…'s menu makes, renames and, with more than one layout,
+// deletes layouts.
+func TestEditBarLayoutMenu(t *testing.T) {
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
+	var r input.Router
+	var b EditBar
+	layoutBar := func(events ...event.Event) []Action {
+		for _, e := range events {
+			r.Queue(e)
+		}
+		gtx := context(&r, image.Pt(1440, 900), time.Now())
+		_, actions := b.Layout(gtx, testTheme, cfg, []string{"clock"}, HintMove)
+		r.Frame(gtx.Ops)
+		return actions
+	}
+	center := func(r image.Rectangle) image.Point { return r.Min.Add(r.Size().Div(2)) }
+	choose := func(n int) []Action {
+		t.Helper()
+		layoutBar(click(center(b.boxes[len(b.boxes)-2]))...)
+		layoutBar()
+		if !b.lay.open || b.lay.box.Empty() {
+			t.Fatal("Layout… did not open its menu")
+		}
+		return layoutBar(click(b.lay.box.Min.Add(image.Pt(20, 6+n*32+16)))...)
+	}
+	layoutBar()
+	if got := choose(0); !slices.Equal(got, []Action{{Kind: ActionAddLayout}}) {
+		t.Errorf("New layout…: %v", got)
+	}
+	if got := choose(1); !slices.Equal(got, []Action{{Kind: ActionRenameLayout}}) {
+		t.Errorf("Rename layout…: %v", got)
+	}
+	if got := choose(2); len(got) != 0 {
+		t.Errorf("a third item with one layout: %v", got)
+	}
+	layoutBar(key.Event{Name: key.NameEscape, State: key.Press})
+	if err := cfg.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	layoutBar()
+	if got := choose(2); !slices.Equal(got, []Action{{Kind: ActionDeleteLayout, Layout: "Focus"}}) {
+		t.Errorf("Delete layout: %v", got)
+	}
+}
+
 // Past a few disabled panels, the rest are in Enable…'s menu.
 func TestEditBarEnableMenu(t *testing.T) {
 	var panels []config.Panel
@@ -914,9 +959,9 @@ func TestEditBarEnableMenu(t *testing.T) {
 		return actions
 	}
 	layoutBar()
-	// Enable a, b and c, Enable…, and Add panel.
-	if len(b.boxes) != inlineEnable+1 {
-		t.Fatalf("%d buttons, want %d", len(b.boxes), inlineEnable+1)
+	// Enable a, b and c, Enable…, Layout…, and Add panel.
+	if len(b.boxes) != inlineEnable+2 {
+		t.Fatalf("%d buttons, want %d", len(b.boxes), inlineEnable+2)
 	}
 	center := func(r image.Rectangle) image.Point { return r.Min.Add(r.Size().Div(2)) }
 	layoutBar(click(center(b.boxes[inlineEnable-1]))...)
@@ -1305,5 +1350,34 @@ func TestShownColumnsKeptWithNoRoom(t *testing.T) {
 	g.Layout(gtx, testTheme, cfg, live("a"))
 	if got := g.ShownColumns(); got != 4 {
 		t.Errorf("after a frame with no room: %d, want 4", got)
+	}
+}
+
+// Another layout shown, a panel there with the id of one Add panel
+// made is another panel, which does not grow.
+func TestForgetLayoutGrowth(t *testing.T) {
+	var r input.Router
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
+	g := &Grid{Edit: true}
+	g.Added("a")
+	frame(&r, g, cfg, live("a"), time.Now())
+	g.ForgetLayout()
+	if got := frame(&r, g, cfg, needing("a"), time.Now()); len(got) != 0 {
+		t.Errorf("grown after ForgetLayout: %v", got)
+	}
+}
+
+// A drag under way when another layout is shown drops nothing on the
+// panel there with the same id.
+func TestForgetLayoutDrag(t *testing.T) {
+	var r input.Router
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
+	g := editGrid(&r, cfg)
+	head := g.placed["a"].Min.Add(image.Pt(60, 22))
+	ev := drag(head, head.Add(image.Pt(2*349, 0)))
+	frame(&r, g, cfg, live("a"), time.Now(), ev[:2]...)
+	g.ForgetLayout()
+	if got := frame(&r, g, cfg, live("a"), time.Now(), ev[2]); len(got) != 0 {
+		t.Errorf("released after ForgetLayout: %v", got)
 	}
 }

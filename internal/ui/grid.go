@@ -154,6 +154,17 @@ func (g *Grid) Added(id string) {
 	g.grow[id] = true
 }
 
+// ForgetLayout drops what the tiles hold for the layout shown, as when
+// another is shown, whose panel with the same id is another panel: the
+// growths Add panel's panels wait for, a drag under way, which its
+// release then drops nowhere, and an open menu.
+func (g *Grid) ForgetLayout() {
+	g.grow = nil
+	for _, t := range g.tiles {
+		t.drag, t.dropped, t.open = dragNone, dragNone, false
+	}
+}
+
 // ShownColumns is how many columns the last Layout showed, or 0 before
 // the first.
 func (g *Grid) ShownColumns() int { return g.columns }
@@ -198,6 +209,23 @@ const (
 	ActionEnable
 	// ActionAdd is the edit bar's Add panel, with the plugin in Plugin.
 	ActionAdd
+	// ActionShowLayout is the header's layout menu, with the layout
+	// chosen in Layout.
+	ActionShowLayout
+	// ActionAddLayout is the edit bar's New layout…: with no Layout,
+	// it asks for the name; with one, it adds a copy of the layout
+	// shown by that name.
+	ActionAddLayout
+	// ActionRenameLayout is the edit bar's Rename layout…: with no
+	// Layout, it asks for the name; with one, it renames the layout
+	// shown to it.
+	ActionRenameLayout
+	// ActionDeleteLayout is the edit bar's Delete layout, of the
+	// layout shown.
+	ActionDeleteLayout
+	// ActionRestoreLayout puts Restore back at At among the layouts,
+	// and shows it: the Undo of a deleted layout.
+	ActionRestoreLayout
 )
 
 // Action is a request from panel Panel's tile, or from the edit bar,
@@ -209,6 +237,15 @@ type Action struct {
 	Cell   Cell                          // for ActionPlace
 	Step   image.Point                   // for ActionStep and ActionResize
 	Plugin string                        // for ActionAdd
+	Layout string                        // for the layout actions
+	// Origin, if set, is the layout shown when the user asked for the
+	// action, which a change to a layout or its panels must still find
+	// shown; the host sets it.
+	Origin string
+	// Restore and At are the layout ActionRestoreLayout puts back,
+	// and where.
+	Restore *config.Layout
+	At      int
 }
 
 // Movable reports whether the last Layout let the panels move: it was in
