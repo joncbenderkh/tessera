@@ -14,8 +14,8 @@ whose settings or size changed is configured again. An edit that does
 not parse or validate is reported in the window, by its first problem
 (the log has them all), and ignored, so the last good config stays in
 use until the file is fixed, when the report goes away.
-tessera rewrites the file when you switch the theme from the window
-header or change the layout (see [Editing the layout](#editing-the-layout)),
+tessera rewrites the file when you switch the theme or the layout from
+the window header, or change the layout (see [Editing the layout](#editing-the-layout)),
 which drops any comments (a change that leaves the config as it was
 does not rewrite it); it rereads the file first, so other edits are
 kept, and leaves the file alone if it cannot read it or it changes
@@ -83,6 +83,64 @@ Unknown fields are errors, so a misspelt key is reported rather than
 ignored. Aliases (`*name`) are not supported, nor are merge keys (`<<`)
 outside settings. Every panel must fit within `grid.columns`. Enabled
 panels must not overlap; disabled panels may overlap anything.
+
+### Layouts
+
+A file as above holds one layout, named `Default`. To keep several,
+each with its own grid and its own panels and their settings, the file
+lists them under `layouts`, and `grid` and `panels` move into each
+one; `layout` names the one shown, the first if it is left out:
+
+```yaml
+version: 1
+layout: Focus
+layouts:
+  - name: Workspace
+    grid:
+      columns: 4
+      row_height: 180
+    panels:
+      - id: clock
+        plugin: clock
+        x: 0
+        y: 0
+        w: 1
+        h: 1
+  - name: Focus
+    grid:
+      columns: 2
+      row_height: 200
+    panels:
+      - id: notes
+        plugin: notes
+        x: 0
+        y: 0
+        w: 2
+        h: 1
+```
+
+| Field | Meaning |
+|---|---|
+| `layout` | The name of the layout shown. Only with `layouts`. |
+| `layouts[].name` | The layout's name: 1 to 40 characters, unique, no control characters, and no space at either end. Read as written, like a panel's `id`; a name YAML reads as null, as `null` or `~`, must be quoted. |
+| `layouts[].grid`, `layouts[].panels` | The layout's grid and panels, as `grid` and `panels` above. A panel's `id` is unique within its layout; two layouts can each have a `clock`, with settings of their own. |
+
+Only the layout shown runs its panels' plugins. Showing another stops
+those of the layout shown before and starts its own afresh, even a
+panel with the same `id` and plugin in both, as a copy made with New
+layout… has: it is another panel, and starts without the other's
+state. A change made in the window to the layout shown, or to its
+panels, is not saved if the file shows another layout by then, as
+when it was edited meanwhile: the window says the layout is no longer
+the one shown. Renaming the layout shown, in edit mode, keeps its panels
+running. The header's layout selector, with more than one
+layout, is a menu of them, which shows the one chosen and saves it as
+`layout`; it stays in a narrow window, which otherwise drops it, with
+the name cut short if need be. Switching drops the Undo of a panel
+disabled in the layout shown before. Edit mode makes, renames and
+deletes layouts (see [Editing the layout](#editing-the-layout)). A file
+whose one layout is named `Default` is saved in the shorter form,
+without `layouts`.
 
 ### Grid
 
@@ -220,6 +278,12 @@ after removing them.
   Past four disabled panels, the first three keep their buttons and
   **Enable…** lists the rest. The buttons keep to one line, so in a
   narrow window fewer get a button of their own.
+- **Layout…** in that bar has **New layout…**, which asks for a name
+  and adds a copy of the layout shown, with its panels and their
+  settings, after it, and shows it; **Rename layout…**, for the layout
+  shown; and, with more than one layout, **Delete layout**, which
+  deletes the layout shown and shows the one before it (the next, for
+  the first), with an Undo in the message that follows.
 - **Add panel…** in that bar lists the plugins installed in the plugins
   directory; the one chosen gets a one-cell panel in the first free
   cell, with the plugin's name as its `id` (`clock`, then `clock-2`,

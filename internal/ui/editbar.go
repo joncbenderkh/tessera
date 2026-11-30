@@ -28,12 +28,14 @@ const (
 
 // EditBar is the bar above the grid in edit mode: a hint, an Enable
 // button for each disabled panel, or for the first few and an Enable…
-// menu of the rest, and Add panel, whose menu lists the installed
-// plugins. The buttons keep to one line, so the bar is never more than
-// that line and the hint high.
+// menu of the rest, Layout…, whose menu makes, renames and deletes
+// layouts, and Add panel, whose menu lists the installed plugins. The
+// buttons keep to one line, so the bar is never more than that line
+// and the hint high.
 type EditBar struct {
 	enable map[string]*Button
 	more   popover           // Enable…, for the disabled panels past the first few
+	lay    popover           // Layout…
 	add    popover           // Add panel…
 	boxes  []image.Rectangle // where each button was drawn, Add panel last; for tests
 	// refocus is 1 + the place, among the buttons, of one that went
@@ -41,7 +43,8 @@ type EditBar struct {
 	// takes; 0 if none went.
 	refocus int
 	// refocusMore moves the focus back to Enable… after a choice from
-	// its menu, or to Add panel… if Enable… went with it.
+	// its menu, or to Layout…, which takes its place, if Enable… went
+	// with it.
 	refocusMore bool
 	opened      bool // the last Layout opened a menu
 }
@@ -90,7 +93,7 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	if n > inlineEnable {
 		n = inlineEnable - 1
 	}
-	for addW, moreW := measure("Add panel…"), measure("Enable…"); n > 0; n-- {
+	for addW, moreW := measure("Add panel…")+space+measure("Layout…"), measure("Enable…"); n > 0; n-- {
 		w := addW
 		if n < len(disabled) {
 			w += space + moreW
@@ -117,13 +120,13 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	if len(rest) > 0 {
 		order = append(order, &b.more.button)
 	}
-	order = append(order, &b.add.button)
+	order = append(order, &b.lay.button, &b.add.button)
 	if b.refocus > 0 {
 		gtx.Execute(key.FocusCmd{Tag: &order[min(b.refocus, len(order))-1].Clickable})
 		b.refocus = 0
 	}
 	if b.refocusMore {
-		tag := &b.add.button.Clickable
+		tag := &b.lay.button.Clickable
 		if len(rest) > 0 {
 			tag = &b.more.button.Clickable
 		}
@@ -143,18 +146,31 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	if len(rest) == 0 {
 		b.more.open = false
 	}
-	was := b.more.open || b.add.open
-	if id, keyed, ok := b.more.update(gtx, &b.add); ok {
+	was := b.MenuShown()
+	if id, keyed, ok := b.more.update(gtx, &b.add, &b.lay); ok {
 		actions = append(actions, Action{Kind: ActionEnable, Panel: id})
 		b.refocusMore = keyed
 	}
-	if plugin, keyed, ok := b.add.update(gtx, &b.more); ok {
+	if item, keyed, ok := b.lay.update(gtx, &b.add, &b.more); ok {
+		switch item {
+		case NewLayout:
+			actions = append(actions, Action{Kind: ActionAddLayout})
+		case RenameLayout:
+			actions = append(actions, Action{Kind: ActionRenameLayout})
+		case DeleteLayout:
+			actions = append(actions, Action{Kind: ActionDeleteLayout, Layout: cfg.ShownLayout()})
+		}
+		if keyed {
+			gtx.Execute(key.FocusCmd{Tag: &b.lay.button.Clickable})
+		}
+	}
+	if plugin, keyed, ok := b.add.update(gtx, &b.more, &b.lay); ok {
 		actions = append(actions, Action{Kind: ActionAdd, Plugin: plugin})
 		if keyed {
 			gtx.Execute(key.FocusCmd{Tag: &b.add.button.Clickable})
 		}
 	}
-	b.opened = !was && (b.more.open || b.add.open)
+	b.opened = !was && b.MenuShown()
 
 	var row []recorded
 	for _, id := range inline {
@@ -164,6 +180,7 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	if len(rest) > 0 {
 		row = append(row, record(rgtx, func(gtx layout.Context) layout.Dimensions { return b.more.button.Layout(gtx, th, "Enable…") }))
 	}
+	row = append(row, record(rgtx, func(gtx layout.Context) layout.Dimensions { return b.lay.button.Layout(gtx, th, "Layout…") }))
 	row = append(row, record(rgtx, func(gtx layout.Context) layout.Dimensions { return b.add.button.Layout(gtx, th, "Add panel…") }))
 	rowW := -space
 	for _, r := range row {
@@ -233,10 +250,16 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	}
 	st.Pop()
 	b.add.anchor = b.boxes[len(b.boxes)-1]
+	b.lay.anchor = b.boxes[len(b.boxes)-2]
 	if len(rest) > 0 {
-		b.more.anchor = b.boxes[len(b.boxes)-2]
+		b.more.anchor = b.boxes[len(b.boxes)-3]
 	}
 	b.more.layout(gtx, th, rest)
+	items := []string{NewLayout, RenameLayout}
+	if len(cfg.LayoutNames()) > 1 {
+		items = append(items, DeleteLayout)
+	}
+	b.lay.layout(gtx, th, items)
 	b.add.layout(gtx, th, plugins)
 	return layout.Dimensions{Size: image.Pt(area.X, origin.Y+box.Max.Y)}, actions
 }
@@ -248,10 +271,17 @@ func (b *EditBar) MenuOpened() bool { return b.opened }
 func (b *EditBar) Adding() bool { return b.add.open }
 
 // MenuShown reports whether one of its menus is open.
-func (b *EditBar) MenuShown() bool { return b.more.open || b.add.open }
+func (b *EditBar) MenuShown() bool { return b.more.open || b.lay.open || b.add.open }
 
 // Close closes the bar's menus, as when edit mode ends.
-func (b *EditBar) Close() { b.more.open, b.add.open = false, false }
+func (b *EditBar) Close() { b.more.open, b.lay.open, b.add.open = false, false, false }
+
+// The items of Layout…'s menu.
+const (
+	NewLayout    = "New layout…"
+	RenameLayout = "Rename layout…"
+	DeleteLayout = "Delete layout"
+)
 
 // popover is a button with a menu of items below it, which a click
 // outside it or Escape closes, and which scrolls if the window is too
@@ -267,20 +297,23 @@ type popover struct {
 	list    layout.List
 	anchor  image.Rectangle // where the button was drawn
 	box     image.Rectangle // where the menu was drawn; for tests
+	left    bool            // the menu lines up with the button's left edge, not its right
 }
 
-// update reads the button and the menu, closing other when the menu
+// update reads the button and the menu, closing others when the menu
 // opens, and reports the label of the item chosen, if one was: the item
 // as drawn, though the list has changed since; and whether the
 // keyboard chose it.
-func (p *popover) update(gtx layout.Context, other *popover) (string, bool, bool) {
+func (p *popover) update(gtx layout.Context, others ...*popover) (string, bool, bool) {
 	if p.button.Clicked(gtx) {
 		p.open = !p.open
 		// Its first item takes the focus only if a key opened it, as a
 		// click does not focus the button.
 		p.focus = p.open && gtx.Focused(&p.button.Clickable)
 		if p.open {
-			other.open = false
+			for _, o := range others {
+				o.open = false
+			}
 			p.list.ScrollTo(0) // at the top, where a key focuses the first item
 		}
 	}
@@ -380,6 +413,9 @@ func (p *popover) layout(gtx layout.Context, th *theme.Theme, labels []string) {
 	// As tall as its items, or the window less its padding.
 	box := image.Rectangle{Max: image.Pt(widest+2*pad, min(height+2*pad, area.Y))}
 	at := image.Pt(p.anchor.Max.X-box.Dx(), p.anchor.Max.Y+gtx.Dp(4))
+	if p.left {
+		at.X = p.anchor.Min.X
+	}
 	// Kept inside the window, moved up past its bottom edge.
 	at.X = max(min(at.X, area.X-box.Dx()), 0)
 	at.Y = max(min(at.Y, area.Y-box.Dy()), 0)

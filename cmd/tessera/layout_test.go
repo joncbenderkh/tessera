@@ -401,3 +401,170 @@ func TestWindowConfigChange(t *testing.T) {
 		t.Errorf("%d saves, want 1", layouts.last)
 	}
 }
+
+func TestChangeForLayouts(t *testing.T) {
+	apply := func(cfg config.Config, a ui.Action) config.Config {
+		t.Helper()
+		next, err := edited(cfg, changeFor(a, cfg))
+		if err != nil {
+			t.Fatalf("%v: %v", a, err)
+		}
+		if sameGrid(cfg, next) {
+			t.Errorf("%v: no change seen", a)
+		}
+		return next
+	}
+	cfg := layoutConfig()
+	cfg = apply(cfg, ui.Action{Kind: ui.ActionAddLayout, Layout: "Focus"})
+	if cfg.ShownLayout() != "Focus" || len(cfg.Panels) != 2 {
+		t.Errorf("after New layout: %s %v", cfg.ShownLayout(), cfg.Panels)
+	}
+	// Showing a layout with the same panels is a change.
+	cfg = apply(cfg, ui.Action{Kind: ui.ActionShowLayout, Layout: "Default"})
+	cfg = apply(cfg, ui.Action{Kind: ui.ActionRenameLayout, Layout: "Home"})
+	if got := cfg.LayoutNames(); !slices.Equal(got, []string{"Home", "Focus"}) {
+		t.Errorf("after Rename: %v", got)
+	}
+	// Delete takes the layout the window showed, and no other.
+	if _, err := edited(cfg, changeFor(ui.Action{Kind: ui.ActionDeleteLayout, Layout: "Focus"}, cfg)); err == nil {
+		t.Error("deleting a layout not shown succeeded")
+	}
+	l, at := cfg.Shown()
+	cfg = apply(cfg, ui.Action{Kind: ui.ActionDeleteLayout, Layout: "Home"})
+	cfg = apply(cfg, ui.Action{Kind: ui.ActionRestoreLayout, Restore: &l, At: at})
+	if got := cfg.LayoutNames(); !slices.Equal(got, []string{"Home", "Focus"}) || cfg.ShownLayout() != "Home" {
+		t.Errorf("after Undo: %v, shown %s", got, cfg.ShownLayout())
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+// A change made to one layout is not written to another the file shows
+// by then.
+func TestChangeForRefusesAnotherLayout(t *testing.T) {
+	cfg := layoutConfig()
+	move := changeFor(ui.Action{Kind: ui.ActionStep, Panel: "a", Step: image.Pt(1, 0)}, cfg)
+	file := layoutConfig()
+	if err := file.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edited(file, move); err == nil {
+		t.Error("a move made in Default was applied to Focus")
+	}
+	if _, err := edited(layoutConfig(), move); err != nil {
+		t.Errorf("in Default: %v", err)
+	}
+}
+
+// A change asked for of the layout the window drew is refused once a
+// reload taken meanwhile shows another, though it is made from the
+// reloaded config.
+func TestChangeForOrigin(t *testing.T) {
+	reloaded := layoutConfig()
+	if err := reloaded.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []ui.Action{
+		{Kind: ui.ActionStep, Panel: "a", Step: image.Pt(1, 0), Origin: config.DefaultLayout},
+		{Kind: ui.ActionEnable, Panel: "a", Origin: config.DefaultLayout},
+		{Kind: ui.ActionRenameLayout, Layout: "Home", Origin: config.DefaultLayout},
+		{Kind: ui.ActionAddLayout, Layout: "Copy", Origin: config.DefaultLayout},
+	} {
+		if _, err := edited(reloaded, changeFor(a, reloaded)); err == nil {
+			t.Errorf("%v: applied to Focus", a)
+		}
+	}
+}
+
+// Deleting a layout takes any reload first, and before holds the
+// layout as it was deleted, for its Undo.
+func TestChangeDeleteAfterReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	two := layoutConfig()
+	if err := two.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(path, two); err != nil {
+		t.Fatal(err)
+	}
+	file := two
+	file.Panels = append(slices.Clone(file.Panels), config.Panel{ID: "new", Plugin: "clock", X: 1, Y: 0, W: 1, H: 1})
+	reloads := make(chan reload, 1)
+	reloads <- reload{cfg: file, valid: true}
+	w := &windowConfig{
+		cfg:       two,
+		theme:     config.ThemeDark,
+		fileTheme: config.ThemeDark,
+		reloads:   reloads,
+		layouts:   &layoutSaver{path: path, done: make(chan error, 1), invalidate: func() {}},
+		themes:    &themeSaver{},
+		toast:     &ui.Toaster{},
+		apply:     func(config.Config) {},
+		redraw:    func() {},
+	}
+	if !w.change(ui.Action{Kind: ui.ActionDeleteLayout, Layout: "Focus", Origin: "Focus"}) {
+		t.Fatal("Delete changed nothing")
+	}
+	w.layouts.wait()
+	l, at := w.before.Shown()
+	if l.Name != "Focus" || at != 1 || len(l.Panels) != 3 {
+		t.Errorf("before: %s at %d with %d panels, want Focus at 1 with the reload's 3", l.Name, at, len(l.Panels))
+	}
+	ok, err := w.tryChange(ui.Action{Kind: ui.ActionAddLayout, Layout: "Default", Origin: "Default"})
+	if ok || err == nil {
+		t.Errorf("a new layout with a name taken: %t, %v, want an error to show in the dialog", ok, err)
+	}
+}
+
+// The Undo of a deleted layout is refused once the file shows another
+// layout than the one the Undo was pressed over.
+func TestChangeForRestoreOrigin(t *testing.T) {
+	cfg := layoutConfig()
+	if err := cfg.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	gone, at := cfg.Shown()
+	if err := cfg.DeleteLayout(); err != nil {
+		t.Fatal(err)
+	}
+	restore := ui.Action{Kind: ui.ActionRestoreLayout, Restore: &gone, At: at, Origin: config.DefaultLayout}
+	if _, err := edited(cfg, changeFor(restore, cfg)); err != nil {
+		t.Errorf("over Default: %v", err)
+	}
+	other := cfg
+	if err := other.AddLayout("Third"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edited(other, changeFor(restore, other)); err == nil {
+		t.Error("restored over Third, a layout the Undo was not pressed over")
+	}
+}
+
+// A rename tells the plugins before they get the config so renamed.
+func TestChangeRenameTellsThePlugins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Save(path, layoutConfig()); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	w := &windowConfig{
+		cfg:       layoutConfig(),
+		theme:     config.ThemeDark,
+		fileTheme: config.ThemeDark,
+		reloads:   make(chan reload, 1),
+		layouts:   &layoutSaver{path: path, done: make(chan error, 1), invalidate: func() {}},
+		themes:    &themeSaver{},
+		toast:     &ui.Toaster{},
+		apply:     func(c config.Config) { calls = append(calls, "apply "+c.ShownLayout()) },
+		renamed:   func(old, new string) { calls = append(calls, "renamed "+old+" "+new) },
+		redraw:    func() {},
+	}
+	if ok, err := w.tryChange(ui.Action{Kind: ui.ActionRenameLayout, Layout: "Home", Origin: config.DefaultLayout}); !ok || err != nil {
+		t.Fatalf("rename: %t, %v", ok, err)
+	}
+	w.layouts.wait()
+	if want := []string{"renamed Default Home", "apply Home"}; !slices.Equal(calls, want) {
+		t.Errorf("calls %v, want %v", calls, want)
+	}
+}

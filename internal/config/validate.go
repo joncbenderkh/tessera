@@ -35,6 +35,20 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("version %d is not supported (want %d)", c.Version, SchemaVersion))
 	}
 	errs = append(errs, c.validateThemes()...)
+	errs = append(errs, c.validateLayouts()...)
+	for _, err := range validateGrid(c.Grid, c.Panels) {
+		if len(c.Layouts) > 0 {
+			err = fmt.Errorf("layout %q: %w", c.Layout, err)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// validateGrid checks a layout's grid and its panels.
+func validateGrid(g Grid, panels []Panel) []error {
+	var errs []error
+	c := Config{Grid: g, Panels: panels}
 	if c.Grid.Columns < 1 || c.Grid.Columns > maxColumns {
 		errs = append(errs, fmt.Errorf("grid.columns must be from 1 to %d, got %d", maxColumns, c.Grid.Columns))
 	}
@@ -95,7 +109,7 @@ func (c Config) Validate() error {
 		}
 		placed = append(placed, placement{p, name})
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 // ValidPluginName reports why name cannot be a plugin name, or nil.

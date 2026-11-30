@@ -81,15 +81,50 @@ type panelFields struct {
 	ID, Plugin *string
 }
 
+// extracted is what extractPanels takes from the syntax tree: the
+// fields of the panels at the top, and of those of each layout, with
+// the layouts' names as written.
+type extracted struct {
+	panels  []panelFields
+	layouts [][]panelFields
+	entries []ast.Node // each layout's mapping
+}
+
 // extractPanels resolves each panel's settings from the syntax tree by
 // the core schema and removes them from the tree, so the YAML decoder
 // never sees them. It also takes id and plugin as written: the decoder
-// would turn "plugin: 017" into "15". It returns one entry per panel.
-func extractPanels(file *ast.File) ([]panelFields, error) {
+// would turn "plugin: 017" into "15", and each layout's name as written.
+// It returns one entry per panel, at the top and in each layout.
+func extractPanels(file *ast.File) (extracted, error) {
+	var out extracted
 	if len(file.Docs) == 0 || file.Docs[0].Body == nil {
-		return nil, nil
+		return out, nil
 	}
-	panels, ok := unwrap(value(file.Docs[0].Body, "panels")).(*ast.SequenceNode)
+	body := file.Docs[0].Body
+	var err error
+	if out.panels, err = panelsIn(body, "panels"); err != nil {
+		return out, err
+	}
+	layouts, ok := unwrap(value(body, "layouts")).(*ast.SequenceNode)
+	if !ok {
+		return out, nil
+	}
+	for i, entry := range layouts.Values {
+		fields, err := panelsIn(entry, fmt.Sprintf("layouts[%d].panels", i))
+		if err != nil {
+			return out, err
+		}
+		out.layouts = append(out.layouts, fields)
+		out.entries = append(out.entries, entry)
+	}
+	return out, nil
+}
+
+// panelsIn is panelFields for each entry of the panels list in the
+// mapping n, named where in errors, with their settings taken out of
+// the tree.
+func panelsIn(n ast.Node, where string) ([]panelFields, error) {
+	panels, ok := unwrap(value(n, "panels")).(*ast.SequenceNode)
 	if !ok {
 		return nil, nil
 	}
@@ -113,11 +148,11 @@ func extractPanels(file *ast.File) ([]panelFields, error) {
 			}
 			v, err := resolve(pair.Value)
 			if err != nil {
-				return nil, fmt.Errorf("panels[%d].settings: %w", i, err)
+				return nil, fmt.Errorf("%s[%d].settings: %w", where, i, err)
 			}
 			settings, ok := v.(map[string]any)
 			if v != nil && !ok {
-				return nil, fmt.Errorf("line %d: panels[%d].settings must be a mapping", line(pair), i)
+				return nil, fmt.Errorf("line %d: %s[%d].settings must be a mapping", line(pair), where, i)
 			}
 			out[i].Settings = settings
 			m.Values = slices.Delete(m.Values, j, j+1)

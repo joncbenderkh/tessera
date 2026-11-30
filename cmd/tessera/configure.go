@@ -14,6 +14,7 @@ import (
 
 // tried is TrySettings' answer for settings the Configure dialog saves.
 type tried struct {
+	layout   string // the layout shown when the dialog opened
 	panel    string
 	plugin   string          // the panel's plugin when the dialog opened
 	original config.Settings // and its settings then
@@ -61,9 +62,10 @@ func (w *windowConfig) settingsTried(d *ui.ConfigDialog, t tried) {
 	switch {
 	case t.err == nil || errors.Is(t.err, pluginhost.ErrNotLive):
 		if err := w.setSettings(t); err != nil {
-			if t.err == nil && w.reconfigure != nil {
+			if t.err == nil && w.reconfigure != nil && w.shown() == t.layout {
 				// The plugin took the settings tried: give it the
-				// file's back.
+				// file's back. In another layout shown since, the
+				// panel with its id is another, launched afresh.
 				w.reconfigure(t.panel)
 			}
 			d.Failed(nil, "Not saved: "+err.Error())
@@ -122,8 +124,12 @@ func (w *windowConfig) changedSince(t tried) bool {
 }
 
 // changedIn reports whether cfg has the panel t names with another
-// plugin or other settings than the dialog opened with.
+// plugin or other settings than the dialog opened with, or shows
+// another layout: a panel with its id there is another panel.
 func changedIn(cfg config.Config, t tried) bool {
+	if cfg.ShownLayout() != t.layout {
+		return true
+	}
 	for _, p := range cfg.Panels {
 		if p.ID == t.panel {
 			return p.Plugin != t.plugin || !sameSettings(p.Settings, t.original)
@@ -175,4 +181,11 @@ func sameValue(a, b any) bool {
 		return ok && slices.EqualFunc(a, b, sameValue)
 	}
 	return reflect.DeepEqual(a, b)
+}
+
+// shown is the layout the window's config shows.
+func (w *windowConfig) shown() string {
+	applyMu.Lock()
+	defer applyMu.Unlock()
+	return w.cfg.ShownLayout()
 }

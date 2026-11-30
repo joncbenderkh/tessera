@@ -166,6 +166,7 @@ type Manager struct {
 	logger    *log.Logger
 
 	mu          sync.Mutex
+	layout      string // the config's layout shown at the last Apply
 	panels      []*panel
 	columns     int                        // the grid columns the window shows; 0 until SetColumns
 	dropped     map[string]<-chan struct{} // by id: done of a dropped panel whose supervisor runs
@@ -215,7 +216,12 @@ func StartWith(cfg config.Config, dir string, logger *log.Logger, opts Options) 
 }
 
 // Apply makes the panels supervised those enabled in cfg, as when the
-// config file is reloaded. It matches panels by id: a panel that is
+// config file is reloaded. It matches panels by id, within the layout
+// shown: when cfg shows another layout than the last Apply, every panel
+// is launched afresh, as a panel of another layout is another panel,
+// though it has the same id and plugin. Layouts are told apart by
+// name, so an edit to the file that swaps two layouts' names keeps the
+// panels running. A panel that is
 // gone or disabled has its plugin shut down in the background, a new or
 // re-enabled one is launched, and one whose plugin changed is both. A
 // live panel whose settings or size changed is configured again, and a
@@ -233,12 +239,14 @@ func (m *Manager) Apply(cfg config.Config) {
 	for _, pn := range m.panels {
 		old[pn.ID] = pn
 	}
+	another := cfg.ShownLayout() != m.layout && len(m.panels) > 0
+	m.layout = cfg.ShownLayout()
 	var next []*panel
 	for _, p := range cfg.Panels {
 		if !p.IsEnabled() {
 			continue
 		}
-		if pn := old[p.ID]; pn != nil && pn.Plugin == p.Plugin {
+		if pn := old[p.ID]; pn != nil && pn.Plugin == p.Plugin && !another {
 			delete(old, p.ID)
 			if !sameSettings(pn.cfg.Settings, p.Settings) || pn.cfg.W != p.W || pn.cfg.H != p.H {
 				pn.notify()
@@ -282,6 +290,17 @@ func (m *Manager) Apply(cfg config.Config) {
 	}
 	m.panels = next
 	m.signal()
+}
+
+// RenameLayout tells the manager that the layout shown named old is
+// now named new, so the next Apply, showing new, keeps its panels
+// running: it is the same layout.
+func (m *Manager) RenameLayout(old, new string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.layout == old {
+		m.layout = new
+	}
 }
 
 func (m *Manager) newPanel(p config.Panel) *panel {
@@ -995,10 +1014,28 @@ type trial struct {
 // plugin that hung or died while trying them, which fails the panel as
 // a failed Configure does.
 func (m *Manager) TrySettings(ctx context.Context, id string, settings config.Settings) error {
+	return m.TrySettingsIn(ctx, "", id, settings)
+}
+
+// ErrOtherLayout is TrySettingsIn's error when the plugins run another
+// layout than the one the settings are for.
+var ErrOtherLayout = errors.New("another layout is shown")
+
+// TrySettingsIn is TrySettings for panel id of layout, which must be
+// the layout the last Apply showed: a panel with that id in another is
+// another panel. Showing another layout once the trial has begun
+// launches its panels afresh, so the trial ends ErrInterrupted, or
+// ErrNotLive if the plugin had not yet taken it. An empty layout is
+// any.
+func (m *Manager) TrySettingsIn(ctx context.Context, layout, id string, settings config.Settings) error {
 	m.mu.Lock()
 	if m.ctx.Err() != nil {
 		m.mu.Unlock()
 		return ErrClosed
+	}
+	if layout != "" && layout != m.layout {
+		m.mu.Unlock()
+		return ErrOtherLayout
 	}
 	var pn *panel
 	for _, p := range m.panels {

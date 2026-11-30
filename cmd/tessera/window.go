@@ -139,6 +139,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 		themes:      saver,
 		toast:       &toast,
 		apply:       plugins.Apply,
+		renamed:     plugins.RenameLayout,
 		reconfigure: plugins.Reconfigure,
 		redraw:      window.Invalidate,
 	}
@@ -149,16 +150,25 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 	shortest := minHeight // the window's least height, which large text raises
 	mode := app.Windowed
 	var (
-		ops       op.Ops
-		header    ui.Header
-		grid      ui.Grid
-		bar       ui.EditBar
-		attention ui.StatusList // the panels needing attention, from the header's status
-		dialog    ui.Dialog
-		configure ui.ConfigDialog
-		answers   = make(chan tried, 1) // TrySettings' answers for the Configure dialog
-		editing   bool
-		installed []string // the plugins Add panel offers
+		ops         op.Ops
+		header      ui.Header
+		grid        ui.Grid
+		bar         ui.EditBar
+		attention   ui.StatusList // the panels needing attention, from the header's status
+		dialog      ui.Dialog
+		configure   ui.ConfigDialog
+		configuring string                // the layout shown when configure opened
+		naming      ui.ConfigDialog       // the name for New layout… and Rename layout…
+		named       ui.ActionKind         // which of them naming is for
+		deleted     *ui.Action            // the Undo of the layout deleted last, if any
+		undoPanel   string                // the panel the toast's Undo enables, if any
+		undoLayout  string                // and the layout it is in
+		namingFrom  string                // the layout shown when naming opened
+		shown       = cfg.ShownLayout()   // the layout shown at the end of the last frame
+		drawn       = cfg.ShownLayout()   // the layout the last frame drew, which input this frame was given on
+		answers     = make(chan tried, 1) // TrySettings' answers for the Configure dialog
+		editing     bool
+		installed   []string // the plugins Add panel offers
 	)
 	w.added = grid.Added // grown once its plugin says what it needs
 	// listPlugins lists the plugins installed, for Add panel….
@@ -184,7 +194,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
 			behind := gtx
-			if dialog.IsOpen() || configure.IsOpen() {
+			if dialog.IsOpen() || configure.IsOpen() || naming.IsOpen() {
 				behind = gtx.Disabled()
 			}
 			clicked := header.Theme.Clicked(behind)
@@ -202,6 +212,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 				if attention.IsOpen() {
 					grid.CloseMenus() // one menu at a time
 					bar.Close()
+					header.CloseMenu()
 				}
 			}
 			if header.Edit.Clicked(behind) {
@@ -211,7 +222,21 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 				}
 			}
 			if id, ok := toast.Acted(behind); ok {
-				w.change(ui.Action{Kind: ui.ActionEnable, Panel: id})
+				// The toast holds one action: the panel's Undo if
+				// undoPanel is set, else the deleted layout's.
+				if undoPanel == "" && id == layoutUndo {
+					if deleted != nil {
+						// Put back over the layout drawn last frame,
+						// which the file must still show.
+						a := *deleted
+						a.Origin = drawn
+						w.change(a)
+						deleted = nil
+					}
+				} else if id == undoPanel {
+					w.change(ui.Action{Kind: ui.ActionEnable, Panel: id, Origin: undoLayout})
+				}
+				undoPanel, deleted = "", nil
 			}
 			if !editing {
 				bar.Close()
@@ -224,13 +249,23 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 			}
 			paint.Fill(gtx.Ops, th.Bg)
 			states := plugins.States()
+			drawing := w.cfg.ShownLayout() // the layout this frame draws
+			header.Layouts, header.Shown = w.cfg.LayoutNames(), drawing
 			head := header.Layout(behind, th, ui.StatusOf(states))
+			var actions []ui.Action
+			if name, ok := header.LayoutChosen(); ok {
+				actions = append(actions, ui.Action{Kind: ui.ActionShowLayout, Layout: name})
+			}
+			if header.MenuShown() {
+				grid.CloseMenus() // one menu at a time
+				bar.Close()
+				attention.Close()
+			}
 			if h := minWindowHeight(gtx, head.Size.Y+grid.MinHeight(gtx, th)); h != shortest {
 				shortest = h
 				window.Option(app.MinSize(minWidth, shortest))
 			}
 			top := head.Size.Y
-			var actions []ui.Action
 			if editing {
 				bgtx := behind
 				bgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, max(gtx.Constraints.Max.Y-top, 0))}
@@ -240,6 +275,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 				st.Pop()
 				if bar.MenuOpened() {
 					grid.CloseMenus() // one menu at a time
+					header.CloseMenu()
 				}
 				if bar.Adding() && !adding {
 					// Plugins installed since edit mode began show next frame.
@@ -249,14 +285,17 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 				top += dims.Size.Y
 				actions = append(actions, chosen...)
 			}
-			grid.Covered = editing && bar.MenuShown() || attention.IsOpen()
+			grid.Covered = editing && bar.MenuShown() || attention.IsOpen() || header.MenuShown()
 			content := behind
 			content.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, max(gtx.Constraints.Max.Y-top, 0)))
 			st := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 			_, chosen := grid.Layout(content, th, w.cfg, states)
 			st.Pop()
-			if grid.MenuOpened() && editing {
-				bar.Close() // one menu at a time
+			if grid.MenuOpened() {
+				header.CloseMenu() // one menu at a time
+				if editing {
+					bar.Close()
+				}
 				gtx.Execute(op.InvalidateCmd{})
 			}
 			actions = append(actions, chosen...)
@@ -272,17 +311,43 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 			}
 			plugins.SetColumns(grid.ShownColumns())
 			for _, a := range actions {
+				// Asked for of the layout drawn last frame, before any
+				// reload or change since; once another is shown, only
+				// a switch still makes sense, as the panels the input
+				// was given on are gone.
+				a.Origin = drawn
+				if a.Kind != ui.ActionShowLayout && w.cfg.ShownLayout() != drawn {
+					continue
+				}
+				if (a.Kind == ui.ActionAddLayout || a.Kind == ui.ActionRenameLayout) && a.Layout == "" {
+					openNaming(&naming, a.Kind, w.cfg)
+					named, namingFrom = a.Kind, drawn
+					continue
+				}
+				if a.Kind == ui.ActionDeleteLayout {
+					a.Layout = drawn
+					if w.change(a) {
+						// As it was deleted, after any reload it took.
+						l, at := w.before.Shown()
+						deleted = &ui.Action{Kind: ui.ActionRestoreLayout, Restore: &l, At: at}
+						undoPanel = ""
+						toast.ShowAction("Layout "+l.Name+" deleted", "Undo", layoutUndo)
+					}
+					continue
+				}
 				if changeFor(a, w.cfg) != nil {
 					switch changed := w.change(a); {
 					case a.Kind == ui.ActionEnable:
 						toast.DropAction(a.Panel) // nothing left to undo
 					case changed && a.Kind == ui.ActionDisable:
 						toast.ShowAction("Panel "+a.Panel+" disabled", "Undo", a.Panel)
+						undoPanel, undoLayout, deleted = a.Panel, a.Origin, nil
 					}
 					continue
 				}
 				if a.Kind == ui.ActionConfigure {
 					openConfigure(&configure, &toast, w.cfg, states, a.Panel)
+					configuring = drawn
 					continue
 				}
 				if act(a, plugins, states, &grid, &toast, &dialog) {
@@ -301,28 +366,85 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 			// Deferred after the tiles' popovers, which are deferred too, so
 			// the toast and the dialogs stay on top of them.
 			over := op.Record(gtx.Ops)
-			toast.Inert = dialog.IsOpen() || configure.IsOpen()
+			toast.Inert = dialog.IsOpen() || configure.IsOpen() || naming.IsOpen()
 			toast.Layout(gtx, th)
 			configure.Layout(gtx, th)
+			naming.Layout(gtx, th)
+			if s, ok := naming.Submitted(); ok {
+				a := ui.Action{Kind: named, Layout: layoutName(s), Origin: namingFrom}
+				if ok, err := w.tryChange(a); err != nil {
+					naming.Failed(nil, err.Error())
+				} else {
+					naming.Close()
+					if old := w.before.ShownLayout(); ok && named == ui.ActionRenameLayout {
+						// The same layout, named anew: its panel's Undo
+						// and growths stay.
+						renamed := func(s *string) {
+							if *s == old {
+								*s = a.Layout
+							}
+						}
+						renamed(&shown)
+						renamed(&drawing)
+						renamed(&undoLayout)
+					}
+				}
+			}
 			if s, ok := configure.Submitted(); ok {
-				t := tried{panel: configure.Panel, plugin: configure.Plugin, original: configure.Original, settings: s}
+				t := tried{layout: configuring, panel: configure.Panel, plugin: configure.Plugin, original: configure.Original, settings: s}
 				if w.changedSince(t) {
 					// Not tried either: the plugin keeps the file's.
 					configure.Failed(nil, "Not saved: "+errChanged.Error())
 				} else {
 					go func() {
-						t.err = plugins.TrySettings(context.Background(), t.panel, t.settings)
+						t.err = plugins.TrySettingsIn(context.Background(), t.layout, t.panel, t.settings)
 						answers <- t
 						window.Invalidate()
 					}()
 				}
 			}
 			dialog.Layout(gtx, th)
+			drawn = drawing
+			if now := w.cfg.ShownLayout(); now != shown {
+				// A panel's Undo is for the layout it was disabled in,
+				// whose panel ids another layout may use too.
+				shown = now
+				toast.DropAction(undoPanel)
+				undoPanel = ""
+				grid.ForgetLayout()
+			}
 			op.Defer(gtx.Ops, over.Stop())
 			debug.Frame(gtx.Ops, e.Size)
 			e.Frame(gtx.Ops)
 		}
 	}
+}
+
+// layoutUndo is the tag of the toast whose Undo puts back the layout
+// deleted last; a panel's id tags those that enable a panel again.
+const layoutUndo = "\x00layout"
+
+// nameSchema is the form naming a layout.
+const nameSchema = `{"type": "object", "properties": {"name": {"type": "string", "title": "Name",
+"description": "1 to 40 characters, shown in the header's layout menu."}}, "required": ["name"]}`
+
+// openNaming opens d for the name of the layout New layout… (kind
+// ActionAddLayout) makes or Rename layout… gives the one cfg shows.
+func openNaming(d *ui.ConfigDialog, kind ui.ActionKind, cfg config.Config) {
+	shown := cfg.ShownLayout()
+	if kind == ui.ActionRenameLayout {
+		d.Open("", "", nameSchema, config.Settings{"name": shown})
+		d.Title, d.Subtitle = "Rename layout", "Layout "+shown
+		return
+	}
+	d.Open("", "", nameSchema, nil)
+	d.Title, d.Subtitle = "New layout", "A copy of "+shown+", with its panels and their settings"
+}
+
+// layoutName is the name the naming form gives, or "" if none.
+func layoutName(s config.Settings) string {
+	name, _ := s["name"].(string)
+	return name
 }
 
 // outcome is what the host does about an event its plugin did not get.
