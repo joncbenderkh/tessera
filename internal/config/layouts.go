@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -200,6 +201,7 @@ func clonePanels(panels []Panel) []Panel {
 			on := *p.Enabled
 			out[i].Enabled = &on
 		}
+		out[i].Narrow = maps.Clone(p.Narrow)
 		if p.Settings != nil {
 			out[i].Settings = Settings(plainSettings(map[string]any(p.Settings)).(map[string]any))
 		}

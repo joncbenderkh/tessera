@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 )
@@ -95,7 +96,27 @@ func (c *Config) SetEnabled(id string, on bool) error {
 	}
 	p.Enabled = nil
 	pushDown(c.Panels, i)
-	return c.fits()
+	if err := c.fits(); err != nil {
+		return err
+	}
+	// So in each arrangement it has a spot in. The panels with none
+	// there keep none: they go to the first gap around the others.
+	for _, n := range slices.Sorted(maps.Keys(c.Panels[i].Narrow)) {
+		if n >= c.Grid.Columns {
+			continue
+		}
+		spotted := func(p Panel) bool {
+			_, ok := p.Narrow[n]
+			return ok
+		}
+		if err := c.inArrangement(n, func(v *Config) error {
+			pushDown(v.Panels, i)
+			return v.fits()
+		}, spotted); err != nil {
+			return fmt.Errorf("in the %d-column arrangement: %w", n, err)
+		}
+	}
+	return nil
 }
 
 // NewID is an id for a new panel of plugin: the plugin's name, or that

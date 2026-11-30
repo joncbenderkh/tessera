@@ -79,6 +79,9 @@ func (v sharingCheck) Visit(n ast.Node) ast.Visitor {
 type panelFields struct {
 	Settings   Settings
 	ID, Plugin *string
+	// Narrow is how many entries narrow's mapping has as written: the
+	// decoder takes 2 and 02 for one.
+	Narrow int
 }
 
 // extracted is what extractPanels takes from the syntax tree: the
@@ -140,6 +143,14 @@ func panelsIn(n ast.Node, where string) ([]panelFields, error) {
 				out[i].ID = asWritten(pair.Value)
 			case "plugin":
 				out[i].Plugin = asWritten(pair.Value)
+			case "narrow":
+				counts := pairs(unwrap(pair.Value))
+				for _, c := range counts {
+					if k := keyText(c.Key); !decimal.MatchString(k) {
+						return nil, fmt.Errorf("line %d: %s[%d].narrow: %q is not a number of columns, written in decimal without a leading zero", line(c), where, i, k)
+					}
+				}
+				out[i].Narrow = len(counts)
 			}
 		}
 		for j, pair := range m.Values {
@@ -212,6 +223,10 @@ func unwrap(n ast.Node) ast.Node {
 		}
 	}
 }
+
+// decimal is how a count of columns in narrow is written: YAML 1.1
+// would read 010 as 8, and 0x2 as 2.
+var decimal = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
 // keyText is a scalar key's text as written, unquoted.
 func keyText(key ast.Node) string {
