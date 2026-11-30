@@ -75,11 +75,22 @@ func changeFor(a ui.Action, cfg config.Config) layoutChange {
 func changeIn(a ui.Action, cfg config.Config) layoutChange {
 	switch a.Kind {
 	case ui.ActionPlace:
-		return func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) }
+		return arranging(a, func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) })
 	case ui.ActionStep:
-		return func(c *config.Config) error { return c.Step(a.Panel, a.Step.X, a.Step.Y) }
+		return arranging(a, func(c *config.Config) error { return c.Step(a.Panel, a.Step.X, a.Step.Y) })
 	case ui.ActionResize:
-		return func(c *config.Config) error { return c.Resize(a.Panel, a.Step.X, a.Step.Y) }
+		return arranging(a, func(c *config.Config) error { return c.Resize(a.Panel, a.Step.X, a.Step.Y) })
+	case ui.ActionUnarrange:
+		return func(c *config.Config) error {
+			c.Unarrange(a.Columns)
+			return nil
+		}
+	case ui.ActionRestoreArrangement:
+		if a.Spots == nil {
+			return nil
+		}
+		spots := *a.Spots
+		return func(c *config.Config) error { return c.RestoreArrangement(a.Columns, spots) }
 	case ui.ActionDisable, ui.ActionEnable:
 		on := a.Kind == ui.ActionEnable
 		return func(c *config.Config) error { return c.SetEnabled(a.Panel, on) }
@@ -115,6 +126,22 @@ func changeIn(a ui.Action, cfg config.Config) layoutChange {
 		return func(c *config.Config) error { return c.InsertLayout(l, at) }
 	}
 	return nil
+}
+
+// arranging is change, a move or resize from a, made in the
+// arrangement for the columns a's window showed, if fewer than all. It
+// is refused if the grid has no more columns than that any longer: the
+// panels a window that wide shows are not those a saw.
+func arranging(a ui.Action, change layoutChange) layoutChange {
+	if a.Columns == 0 {
+		return change
+	}
+	return func(c *config.Config) error {
+		if a.Columns >= c.Grid.Columns {
+			return fmt.Errorf("the grid no longer has more than %d columns", a.Columns)
+		}
+		return c.InArrangement(a.Columns, change)
+	}
 }
 
 // layoutSaver writes layout changes to the config file in the

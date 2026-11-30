@@ -4,6 +4,7 @@ package ui
 
 import (
 	"cmp"
+	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -33,15 +34,6 @@ func (c Cell) overlaps(d Cell) bool {
 	return c.X < d.X+d.W && d.X < c.X+c.W && c.Y < d.Y+d.H && d.Y < c.Y+c.H
 }
 
-func fits(cells []Cell, c Cell) bool {
-	for _, d := range cells {
-		if c.overlaps(d) {
-			return false
-		}
-	}
-	return true
-}
-
 // Columns is how many grid columns a window width dp wide shows: the
 // configured count, at most 2 at Compact widths and 1 at Narrow ones,
 // and never so many that a column is narrower than minColumn.
@@ -57,41 +49,21 @@ func Columns(width unit.Dp, configured int) int {
 }
 
 // Arrange places the enabled panels on a grid columns wide, for a config
-// whose grid is configured columns wide. On a grid as wide as the
-// config's, each panel is where the config puts it, gaps and all. On a
-// narrower one, the panels flow in reading order, as CSS grid's
-// auto-placement does, each as wide as it was or as the grid, whichever
-// is less. The cells come in reading order.
+// whose grid is configured columns wide, as config.Config.At has them:
+// on a grid as wide as the config's, each where the config puts it,
+// gaps and all; on a narrower one, where its arrangement for that many
+// columns does, or flowed in reading order if it has none. The cells
+// come in reading order.
 func Arrange(panels []config.Panel, configured, columns int) []Cell {
+	v := config.Config{Grid: config.Grid{Columns: configured}, Panels: panels}.At(columns)
 	var cells []Cell
-	for _, p := range panels {
+	for _, p := range v.Panels {
 		if p.IsEnabled() {
 			cells = append(cells, Cell{ID: p.ID, X: p.X, Y: p.Y, W: p.W, H: p.H})
 		}
 	}
-	byPlace := func(a, b Cell) int { return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X)) }
-	slices.SortStableFunc(cells, byPlace)
-	if columns >= configured {
-		return cells
-	}
-	flowed := make([]Cell, 0, len(cells))
-	row, col := 0, 0 // the auto-placement cursor, which never moves back
-	for _, c := range cells {
-		c.W = min(c.W, columns)
-		for {
-			if col+c.W > columns {
-				row, col = row+1, 0
-			}
-			c.X, c.Y = col, row
-			if fits(flowed, c) {
-				break
-			}
-			col++
-		}
-		flowed = append(flowed, c)
-		col += c.W
-	}
-	return flowed
+	slices.SortStableFunc(cells, func(a, b Cell) int { return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X)) })
+	return cells
 }
 
 // Grid lays out the panels of a config as tiles, and scrolls them when
@@ -99,23 +71,23 @@ func Arrange(panels []config.Panel, configured, columns int) []Cell {
 type Grid struct {
 	// Edit is edit mode: the tiles can be dragged by the head to move
 	// them, by any edge or corner to resize them, and moved and resized
-	// with the arrow keys, while the grid shows all the config's
-	// columns.
+	// with the arrow keys. In a window that shows fewer than all the
+	// config's columns, that arranges the panels for that many.
 	Edit bool
 	// Covered is set while a menu over the grid takes the keys, so the
 	// arrow keys move no panel behind it.
 	Covered bool
 
-	fits    bool   // the last Layout showed all the config's columns
-	columns int    // the columns the last Layout showed
-	wide    bool   // the last Layout's config has more columns than any window shows
-	opened  bool   // the last Layout opened a tile's menu
-	follow  string // the panel the keyboard moved last frame, kept in view
-	tiles   map[string]*tile
-	scroll  gesture.Scroll
-	offset  int                        // px scrolled down
-	placed  map[string]image.Rectangle // each tile's bounds, for tests
-	sizes   tileSizes                  // minTile's last result
+	columns    int    // the columns the last Layout showed
+	configured int    // the columns of the last Layout's config
+	wide       bool   // the last Layout's config has more columns than any window shows
+	opened     bool   // the last Layout opened a tile's menu
+	follow     string // the panel the keyboard moved last frame, kept in view
+	tiles      map[string]*tile
+	scroll     gesture.Scroll
+	offset     int                        // px scrolled down
+	placed     map[string]image.Rectangle // each tile's bounds, for tests
+	sizes      tileSizes                  // minTile's last result
 	// grow holds the panels Add panel made in this edit mode, until
 	// their plugins describe themselves while the panels can move, and
 	// they grow to their default and least sizes.
@@ -226,6 +198,12 @@ const (
 	// ActionRestoreLayout puts Restore back at At among the layouts,
 	// and shows it: the Undo of a deleted layout.
 	ActionRestoreLayout
+	// ActionUnarrange is the edit bar's Reset arrangement, which drops
+	// the arrangement for Columns, so the panels flow there again.
+	ActionUnarrange
+	// ActionRestoreArrangement puts Spots back as the arrangement for
+	// Columns: the Undo of ActionUnarrange.
+	ActionRestoreArrangement
 )
 
 // Action is a request from panel Panel's tile, or from the edit bar,
@@ -238,6 +216,12 @@ type Action struct {
 	Step   image.Point                   // for ActionStep and ActionResize
 	Plugin string                        // for ActionAdd
 	Layout string                        // for the layout actions
+	// Columns, for ActionPlace, ActionStep and ActionResize from a
+	// window that showed fewer than all the grid's columns, is how many
+	// it showed: the change is to the arrangement for that many (see
+	// config.Config.InArrangement). For ActionUnarrange, it is the
+	// arrangement dropped.
+	Columns int
 	// Origin, if set, is the layout shown when the user asked for the
 	// action, which a change to a layout or its panels must still find
 	// shown; the host sets it.
@@ -246,12 +230,14 @@ type Action struct {
 	// and where.
 	Restore *config.Layout
 	At      int
+	// Spots, by panel id, are the arrangement ActionRestoreArrangement
+	// puts back; a pointer, so an Action stays comparable.
+	Spots *map[string]config.Spot
 }
 
 // Movable reports whether the last Layout let the panels move: it was in
-// edit mode, and showed all the config's columns, so the cells it showed
-// are the config's.
-func (g *Grid) Movable() bool { return g.Edit && g.fits }
+// edit mode, and showed a column or more.
+func (g *Grid) Movable() bool { return g.Edit && g.columns > 0 }
 
 // MenuOpened reports whether the last Layout opened a tile's menu.
 func (g *Grid) MenuOpened() bool { return g.opened }
@@ -264,16 +250,19 @@ func (g *Grid) CloseMenus() {
 }
 
 // EditHint is the hint for the edit bar after the last Layout: how to
-// move panels, or why they cannot move. It holds for the frame edit
-// mode starts in too, since the last Layout measured the columns.
+// move panels, and, in a window that shows fewer than all the config's
+// columns, that this arranges them for that many. It holds for the
+// frame edit mode starts in too, since the last Layout measured the
+// columns.
 func (g *Grid) EditHint() string {
-	switch {
-	case g.fits:
-		return HintMove
-	case g.wide:
-		return HintWide
+	if g.columns > 0 && g.columns < g.configured {
+		hint := fmt.Sprintf(HintNarrow, g.columns, g.configured)
+		if g.wide {
+			hint += " " + HintWide
+		}
+		return hint
 	}
-	return HintNarrow
+	return HintMove
 }
 
 const (
@@ -336,7 +325,9 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	least, stacked, headH := g.minTile(gtx, th, width <= Narrow)
 	gap := gtx.Dp(gridGap)
 	columns := max(min(Columns(width, cfg.Grid.Columns), (content+gap)/(least.X+gap)), 1)
-	cells := Arrange(cfg.Panels, cfg.Grid.Columns, columns)
+	// The layout as this window shows it, which edit mode changes.
+	view := cfg.At(columns)
+	cells := Arrange(view.Panels, columns, columns)
 	colW := max((content-gap*(columns-1))/columns, 0)
 	rowH := max(gtx.Dp(unit.Dp(cfg.Grid.RowHeight)), least.Y)
 	if colW < least.X {
@@ -350,7 +341,7 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	if rows > 0 {
 		height += rows*rowH + (rows-1)*gap
 	}
-	if g.Edit && columns >= cfg.Grid.Columns {
+	if g.Edit {
 		// Room to scroll the last panel out of the top, so a drag can
 		// reach the empty rows below it.
 		height += max(area.Y-2*pad, 0)
@@ -387,17 +378,16 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	var actions []Action
 	var opened *tile // the tile whose menu opened this frame
 	origin := image.Pt((area.X-content)/2, pad-g.offset)
-	fits := columns >= cfg.Grid.Columns
 	// The most columns any window shows, at this text size.
 	most := max(min(Columns(2*maxContent, cfg.Grid.Columns), (gtx.Dp(maxContent)+gap)/(least.X+gap)), 1)
 	wide := cfg.Grid.Columns > most
-	if fits != g.fits || wide != g.wide {
-		// The edit bar, drawn before the grid, says whether panels move.
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	g.fits, g.wide = fits, wide
 	if area.X > 0 { // a window with no room, as while minimized, shows none
-		g.columns = columns
+		if columns != g.columns || cfg.Grid.Columns != g.configured || wide != g.wide {
+			// The edit bar, drawn before the grid, says which
+			// arrangement edit mode changes.
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		g.columns, g.configured, g.wide = columns, cfg.Grid.Columns, wide
 	}
 	mode := editOff
 	switch {
@@ -425,14 +415,17 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		}
 		// The least size the plugin asks for, at most the grid.
 		fewest := minCells(gtx, s.Info.GetMinBody(), colW, rowH, gap, headH)
-		fewest.X = min(fewest.X, cfg.Grid.Columns)
+		fewest.X = min(fewest.X, columns)
 		// A panel Add panel made grows, but not while its tile is
 		// dragged: the drop would place it at its old size. A growth
 		// with no room, as above the last row, waits for a layout that
 		// has room.
+		// It grows on the config's own grid, so only in a window that
+		// shows all its columns: its size there is what the
+		// arrangements for fewer start from.
 		grow := func() {
-			if mode == editMove && g.grow[c.ID] && s.Info != nil && t.drag == dragNone {
-				switch a, smaller, room := grown(c, cells, cfg.Grid.Columns, s.Info, fewest); {
+			if mode == editMove && columns >= cfg.Grid.Columns && g.grow[c.ID] && s.Info != nil && t.drag == dragNone {
+				switch a, smaller, room := grown(c, cells, columns, s.Info, fewest); {
 				case !smaller:
 					delete(g.grow, c.ID)
 				case room:
@@ -471,7 +464,7 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		if mode == editMove {
 			if t.drag != dragNone {
 				var to Cell
-				to, refused = landing(cfg, dragTarget(c, t.drag, t.dragBy, step, columns, fewest))
+				to, refused = landing(view, dragTarget(c, t.drag, t.dragBy, step, columns, fewest))
 				preview = image.Rectangle{Min: origin.Add(image.Pt(to.X*step.X, to.Y*step.Y))}
 				preview.Max = preview.Min.Add(image.Pt(to.W*step.X-gap, to.H*step.Y-gap))
 			}
@@ -480,7 +473,7 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 					actions = append(actions, Action{Kind: ActionPlace, Panel: c.ID, Cell: to})
 				}
 			}
-			g.keyActions(&actions, cfg, c, t.keys, fewest)
+			g.keyActions(&actions, view, c, t.keys, fewest)
 		}
 		grow()
 		if t.open && !wasOpen {
@@ -512,9 +505,14 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	// tile or another, or another growth, would undo it or land off.
 	// One a frame, then, and the next frame is asked for. Nor does one
 	// move a tile being dragged from under the pointer.
-	moved := slices.ContainsFunc(actions, func(a Action) bool {
-		return a.Kind == ActionPlace || a.Kind == ActionStep || a.Kind == ActionResize
-	})
+	if columns < cfg.Grid.Columns {
+		for i, a := range actions {
+			if moves(a.Kind) {
+				actions[i].Columns = columns
+			}
+		}
+	}
+	moved := slices.ContainsFunc(actions, func(a Action) bool { return moves(a.Kind) })
 	for _, t := range seen {
 		moved = moved || t.drag != dragNone
 	}
@@ -532,6 +530,11 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		}
 	}
 	return layout.Dimensions{Size: area}, actions
+}
+
+// moves reports whether an action of kind moves or resizes a panel.
+func moves(kind ActionKind) bool {
+	return kind == ActionPlace || kind == ActionStep || kind == ActionResize
 }
 
 // cellGrid outlines the cells in view that a panel can be dropped on,

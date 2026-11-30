@@ -354,8 +354,9 @@ func TestEditResizeKeepsTheLeastSize(t *testing.T) {
 
 // A panel Add panel made grows to its plugin's default size and the
 // size its view needs, once the plugin has described itself, and only
-// once: moved left where the grid's edge is in the way, only while the
-// panels can move, and not at all once edit mode is over.
+// once: moved left where the grid's edge is in the way, only in a
+// window that shows all the grid's columns, and not at all once edit
+// mode is over.
 func TestAddedPanelGrows(t *testing.T) {
 	var r input.Router
 	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("b", 3, 0, 1, 1)})
@@ -373,7 +374,8 @@ func TestAddedPanelGrows(t *testing.T) {
 	states := needing("a", "b")
 	states[1].Info.MinBody = nil
 	states[1].Info.DefaultSize = &tesserav1.GridSize{Columns: 3, Rows: 1}
-	// A window too narrow for the grid's columns leaves them waiting.
+	// A window too narrow for the grid's columns leaves them waiting:
+	// they grow on the config's own grid.
 	narrow := context(&r, image.Pt(560, 900), time.Now())
 	if _, got := g.Layout(narrow, testTheme, cfg, states); len(got) != 0 {
 		t.Errorf("in a narrow window: %v", got)
@@ -557,28 +559,31 @@ func TestEditKeysInTurn(t *testing.T) {
 	}
 }
 
-// With fewer columns than the config's, the cells shown are not the
-// config's, so nothing moves.
-func TestEditNarrowDoesNotMove(t *testing.T) {
+// With fewer columns than the config's, a drag arranges the panels for
+// that many: its action says how many.
+func TestEditNarrowArranges(t *testing.T) {
 	var r input.Router
-	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("b", 3, 0, 1, 1)})
 	g := &Grid{Edit: true}
 	layoutAt := func(events ...event.Event) []Action {
 		for _, e := range events {
 			r.Queue(e)
 		}
 		gtx := context(&r, image.Pt(900, 900), time.Now())
-		_, actions := g.Layout(gtx, testTheme, cfg, live("a"))
+		_, actions := g.Layout(gtx, testTheme, cfg, live("a", "b"))
 		r.Frame(gtx.Ops)
 		return actions
 	}
 	layoutAt()
-	if g.Movable() {
-		t.Fatal("movable with 2 of the config's 4 columns")
+	if !g.Movable() || g.ShownColumns() != 2 {
+		t.Fatalf("movable %t with %d columns, want movable with 2", g.Movable(), g.ShownColumns())
 	}
-	head := g.placed["a"].Min.Add(image.Pt(60, 22))
-	if actions := layoutAt(drag(head, head.Add(image.Pt(400, 0)))...); len(actions) != 0 {
-		t.Errorf("actions %v, want none", actions)
+	// Flowed, b is beside a; dragged a row down, it goes below a.
+	head := g.placed["b"].Min.Add(image.Pt(60, 22))
+	step := g.placed["b"].Dy() + 14
+	want := []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 1, 1, 1, 1), Columns: 2}}
+	if got := layoutAt(drag(head, head.Add(image.Pt(0, step)))...); !slices.Equal(got, want) {
+		t.Errorf("actions %v, want %v", got, want)
 	}
 }
 
@@ -805,19 +810,21 @@ func TestEditBarMenuReopensAtTheTop(t *testing.T) {
 	}
 }
 
-// A layout wider than any window is not one a wider window lets move.
+// A window that shows fewer columns than the layout says it arranges
+// the panels for that many.
 func TestEditHint(t *testing.T) {
 	for _, tc := range []struct {
 		columns int
 		width   int
 		scale   float32
-		want    string
+		shown   int  // 0 for all of them
+		wide    bool // more columns than any window shows
 	}{
-		{4, 1440, 1, HintMove},
-		{4, 900, 1, HintNarrow},
-		{7, 1440, 1, HintNarrow},
-		{8, 3000, 1, HintWide},
-		{7, 3000, 2, HintWide}, // large text widens the columns
+		{4, 1440, 1, 0, false},
+		{4, 900, 1, 2, false},
+		{7, 1440, 1, 6, false},
+		{8, 3000, 1, 7, true},
+		{7, 3000, 2, 5, true}, // large text widens the columns
 	} {
 		cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
 		cfg.Grid.Columns = tc.columns
@@ -828,8 +835,15 @@ func TestEditHint(t *testing.T) {
 		gtx.Metric.PxPerSp = tc.scale
 		g.Layout(gtx, testTheme, cfg, live("a"))
 		g.Edit = true
-		if got := g.EditHint(); got != tc.want {
-			t.Errorf("%d columns, %d px, text ×%v: %q, want %q", tc.columns, tc.width, tc.scale, got, tc.want)
+		want := HintMove
+		if tc.shown > 0 {
+			want = fmt.Sprintf(HintNarrow, tc.shown, tc.columns)
+		}
+		if tc.wide {
+			want += " " + HintWide
+		}
+		if got := g.EditHint(); got != want || !g.Movable() {
+			t.Errorf("%d columns, %d px, text ×%v: %q, movable %t, want %q, movable", tc.columns, tc.width, tc.scale, got, g.Movable(), want)
 		}
 	}
 }
@@ -896,7 +910,8 @@ func TestEditBarSmallWindow(t *testing.T) {
 }
 
 // Layout…'s menu makes, renames and, with more than one layout,
-// deletes layouts.
+// deletes layouts; in a window that shows fewer columns than the
+// layout, once the panels are arranged for that, it resets them.
 func TestEditBarLayoutMenu(t *testing.T) {
 	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1)})
 	var r input.Router
@@ -937,6 +952,26 @@ func TestEditBarLayoutMenu(t *testing.T) {
 	layoutBar()
 	if got := choose(2); !slices.Equal(got, []Action{{Kind: ActionDeleteLayout, Layout: "Focus"}}) {
 		t.Errorf("Delete layout: %v", got)
+	}
+	if got := choose(3); len(got) != 0 {
+		t.Errorf("a fourth item with no arrangement: %v", got)
+	}
+
+	// In a window that shows 2 of the 4 columns, once they are
+	// arranged for that, the menu resets them.
+	layoutBar(key.Event{Name: key.NameEscape, State: key.Press})
+	b.Shown = 2
+	layoutBar()
+	if got := choose(3); len(got) != 0 {
+		t.Errorf("Reset with the panels flowed: %v", got)
+	}
+	layoutBar(key.Event{Name: key.NameEscape, State: key.Press})
+	if err := cfg.RestoreArrangement(2, map[string]config.Spot{"a": {X: 0, Y: 0, W: 1, H: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	layoutBar()
+	if got := choose(3); !slices.Equal(got, []Action{{Kind: ActionUnarrange, Columns: 2}}) {
+		t.Errorf("Reset this width's arrangement: %v", got)
 	}
 }
 

@@ -18,12 +18,15 @@ import (
 	"github.com/joncbenderkh/tessera/internal/ui/theme"
 )
 
-// Hints the edit bar gives: while panels can move, while the window is
-// too narrow for that, and for a layout wider than any window shows.
+// Hints the edit bar gives: in a window that shows all the layout's
+// columns, and, with how many it shows and the layout has, in one that
+// shows fewer.
 const (
 	HintMove   = "Drag a panel by its head to move it in view, or by any edge or corner to resize it; it snaps to the grid. Arrow keys move the focused panel a cell, or past the panel in its way; with Shift they resize it."
-	HintNarrow = "Widen the window to move and resize panels: it shows fewer columns than the layout has."
-	HintWide   = "Panels cannot be moved or resized here: the layout has more columns than any window shows. Lower grid.columns in the config file to edit it here."
+	HintNarrow = "This window shows %d of the layout's %d columns: moving and resizing panels here arranges them for windows like it, and leaves wider ones as they are. Drag a panel by its head or any edge, or use the arrow keys, with Shift to resize."
+	// HintWide follows HintNarrow for a layout with more columns than
+	// any window shows.
+	HintWide = "No window shows all its columns: lower grid.columns in the config file to arrange them all here."
 )
 
 // EditBar is the bar above the grid in edit mode: a hint, an Enable
@@ -47,6 +50,10 @@ type EditBar struct {
 	// with it.
 	refocusMore bool
 	opened      bool // the last Layout opened a menu
+	// Shown is how many of the grid's columns the window shows; with
+	// fewer than all, and an arrangement for that many, Layout… offers
+	// to reset it.
+	Shown int
 }
 
 // inlineEnable is how many disabled panels get an Enable button of
@@ -159,6 +166,8 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 			actions = append(actions, Action{Kind: ActionRenameLayout})
 		case DeleteLayout:
 			actions = append(actions, Action{Kind: ActionDeleteLayout, Layout: cfg.ShownLayout()})
+		case ResetArrangement:
+			actions = append(actions, Action{Kind: ActionUnarrange, Columns: b.Shown})
 		}
 		if keyed {
 			gtx.Execute(key.FocusCmd{Tag: &b.lay.button.Clickable})
@@ -259,6 +268,9 @@ func (b *EditBar) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config,
 	if len(cfg.LayoutNames()) > 1 {
 		items = append(items, DeleteLayout)
 	}
+	if cfg.Arranged(b.Shown) {
+		items = append(items, ResetArrangement)
+	}
 	b.lay.layout(gtx, th, items)
 	b.add.layout(gtx, th, plugins)
 	return layout.Dimensions{Size: image.Pt(area.X, origin.Y+box.Max.Y)}, actions
@@ -281,6 +293,9 @@ const (
 	NewLayout    = "New layout…"
 	RenameLayout = "Rename layout…"
 	DeleteLayout = "Delete layout"
+	// ResetArrangement drops the arrangement for the columns the window
+	// shows, so the panels flow there again.
+	ResetArrangement = "Reset this width's arrangement"
 )
 
 // popover is a button with a menu of items below it, which a click
