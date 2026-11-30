@@ -77,8 +77,8 @@ func TestLanding(t *testing.T) {
 		to, want Cell
 		refused  bool
 	}{
-		{cell("a", 0, 2, 1, 1), cell("a", 0, 3, 1, 1), false},    // onto b: below it
-		{cell("a", 1, 5, 1, 1), cell("a", 1, 0, 1, 1), false},    // into a free column: rises
+		{cell("a", 0, 2, 1, 1), cell("a", 0, 2, 1, 1), false},    // onto b: b moves down
+		{cell("a", 1, 5, 1, 1), cell("a", 1, 5, 1, 1), false},    // into a free column: stays
 		{cell("a", 0, 2, 1, 999), cell("a", 0, 2, 1, 999), true}, // past the last row: as dragged, refused
 	} {
 		if got, refused := landing(cfg, tc.to); got != tc.want || refused != tc.refused {
@@ -167,6 +167,67 @@ func TestEditDragResizes(t *testing.T) {
 	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
 	if !slices.Equal(actions, want) {
 		t.Errorf("actions %v, want %v", actions, want)
+	}
+}
+
+func TestEditDragResizesByEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   func(r image.Rectangle) image.Point
+		by   image.Point
+		want Cell
+	}{
+		{"left", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+3, r.Min.Y+250) }, image.Pt(-349, 0), cell("a", 0, 1, 3, 2)},
+		{"top", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+300, r.Min.Y+3) }, image.Pt(0, -204), cell("a", 1, 0, 2, 3)},
+		{"right", func(r image.Rectangle) image.Point { return image.Pt(r.Max.X-3, r.Min.Y+250) }, image.Pt(349, 0), cell("a", 1, 1, 3, 2)},
+		{"bottom", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+300, r.Max.Y-3) }, image.Pt(0, 204), cell("a", 1, 1, 2, 3)},
+		{"top left", func(r image.Rectangle) image.Point { return r.Min.Add(image.Pt(9, 9)) }, image.Pt(-349, -204), cell("a", 0, 0, 3, 3)},
+		{"top right", func(r image.Rectangle) image.Point { return image.Pt(r.Max.X-9, r.Min.Y+9) }, image.Pt(349, -204), cell("a", 1, 0, 3, 3)},
+		{"bottom left", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+9, r.Max.Y-9) }, image.Pt(-349, 204), cell("a", 0, 1, 3, 3)},
+		{"left edge in shrinks", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+3, r.Min.Y+250) }, image.Pt(349, 0), cell("a", 2, 1, 1, 2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r input.Router
+			cfg := gridConfig([]config.Panel{panel("a", 1, 1, 2, 2)})
+			g := editGrid(&r, cfg)
+			from := tc.at(g.placed["a"])
+			actions := frame(&r, g, cfg, live("a"), time.Now(), drag(from, from.Add(tc.by))...)
+			want := []Action{{Kind: ActionPlace, Panel: "a", Cell: tc.want}}
+			if !slices.Equal(actions, want) {
+				t.Errorf("actions %v, want %v", actions, want)
+			}
+		})
+	}
+}
+
+func TestDragTargetEdgesKeepTheLeastSize(t *testing.T) {
+	c := cell("a", 1, 1, 2, 2)
+	step := image.Pt(100, 100)
+	if got, want := dragTarget(c, edgeLeft|edgeTop, f32.Pt(500, 500), step, 4, image.Pt(2, 1)), cell("a", 1, 2, 2, 1); got != want {
+		t.Errorf("top left dragged in = %v, want %v", got, want)
+	}
+	if got, want := dragTarget(c, edgeLeft|edgeTop, f32.Pt(-500, -500), step, 4, image.Pt(1, 1)), cell("a", 0, 0, 3, 3); got != want {
+		t.Errorf("top left dragged out = %v, want %v", got, want)
+	}
+}
+
+// Edit mode scrolls past the last panel, to the empty rows below it.
+func TestEditScrollsPastTheLastPanel(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		var r input.Router
+		cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 10)})
+		g := &Grid{Edit: edit}
+		frame(&r, g, cfg, live("a"), time.Now())
+		wheel := pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(700, 500), Scroll: f32.Pt(0, 100000)}
+		frame(&r, g, cfg, live("a"), time.Now(), wheel)
+		frame(&r, g, cfg, live("a"), time.Now())
+		bottom := g.placed["a"].Max.Y
+		if edit && bottom > 100 {
+			t.Errorf("in edit mode, a ends at %d px, want scrolled out of the top", bottom)
+		}
+		if !edit && bottom < 800 {
+			t.Errorf("out of edit mode, a ends at %d px, want at the window's bottom", bottom)
+		}
 	}
 }
 
@@ -280,6 +341,15 @@ func TestEditResizeKeepsTheLeastSize(t *testing.T) {
 	if got := frame(&r, g, cfg, states, time.Now(), drag(corner, corner.Add(image.Pt(-349, 204)))...); !slices.Equal(got, want) {
 		t.Errorf("b dragged a row taller and a column narrower: %v, want %v", got, want)
 	}
+	// So do the left edge and the top left corner.
+	left := image.Pt(g.placed["a"].Min.X+3, g.placed["a"].Min.Y+250)
+	if got := frame(&r, g, cfg, states, time.Now(), drag(left, left.Add(image.Pt(349, 0)))...); len(got) != 0 {
+		t.Errorf("a dragged narrower by its left edge: %v", got)
+	}
+	topLeft := g.placed["a"].Min.Add(image.Pt(9, 9))
+	if got := frame(&r, g, cfg, states, time.Now(), drag(topLeft, topLeft.Add(image.Pt(349, 204)))...); len(got) != 0 {
+		t.Errorf("a dragged smaller by its top left corner: %v", got)
+	}
 }
 
 // A panel Add panel made grows to its plugin's default size and the
@@ -318,7 +388,9 @@ func TestAddedPanelGrows(t *testing.T) {
 		t.Error("no frame asked for to grow b")
 	}
 	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 2, 2), panel("b", 3, 0, 1, 1)})
-	want = []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 1, 0, 3, 1)}}
+	// b has no room to grow where it is, beside a, so it grows below a,
+	// pushing nothing down.
+	want = []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 0, 2, 3, 1)}}
 	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
 		t.Errorf("the frame after: %v, want %v", got, want)
 	}
@@ -338,11 +410,11 @@ func TestAddedPanelGrows(t *testing.T) {
 	}
 }
 
-// A growth the host would refuse, pushing a panel past the last row,
-// waits until the layout has room for it.
+// A growth with no room above the last row waits until the layout has
+// room for it.
 func TestAddedPanelGrowsWhenThereIsRoom(t *testing.T) {
 	var r input.Router
-	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 999)})
+	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 4, 999)})
 	g := &Grid{Edit: true}
 	g.Added("a")
 	states := needing("a")
@@ -352,10 +424,24 @@ func TestAddedPanelGrowsWhenThereIsRoom(t *testing.T) {
 	if !g.grow["a"] {
 		t.Fatal("a is no longer to grow")
 	}
-	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 998)})
-	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
+	// Room beside z, in the first place it fits.
+	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 1, 999)})
+	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 1, 0, 2, 2)}}
 	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
 		t.Errorf("with room: %v, want %v", got, want)
+	}
+	// With room only by pushing z down, it waits.
+	g.Added("a")
+	cfg = gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("z", 0, 1, 4, config.MaxRows-2)})
+	if got := frame(&r, g, cfg, states, time.Now()); len(got) != 0 {
+		t.Errorf("with room only by pushing z down: %v", got)
+	}
+	// On the last row, with no room below it but room further up.
+	g.Added("a")
+	cfg = gridConfig([]config.Panel{panel("a", 0, config.MaxRows-1, 1, 1)})
+	want = []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
+	if got := frame(&r, g, cfg, states, time.Now()); !slices.Equal(got, want) {
+		t.Errorf("on the last row: %v, want %v", got, want)
 	}
 }
 

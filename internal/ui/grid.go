@@ -57,16 +57,14 @@ func Columns(width unit.Dp, configured int) int {
 }
 
 // Arrange places the enabled panels on a grid columns wide, for a config
-// whose grid is configured columns wide. Each panel keeps its column and
-// rises into rows left free above it, as config.Compact has them. On a
-// grid narrower than the config's, the panels then flow in reading
-// order, as CSS grid's auto-placement does, each as wide as it was or as
-// the grid, whichever is less. The cells come in reading order.
+// whose grid is configured columns wide. On a grid as wide as the
+// config's, each panel is where the config puts it, gaps and all. On a
+// narrower one, the panels flow in reading order, as CSS grid's
+// auto-placement does, each as wide as it was or as the grid, whichever
+// is less. The cells come in reading order.
 func Arrange(panels []config.Panel, configured, columns int) []Cell {
-	risen := slices.Clone(panels)
-	config.Compact(risen)
 	var cells []Cell
-	for _, p := range risen {
+	for _, p := range panels {
 		if p.IsEnabled() {
 			cells = append(cells, Cell{ID: p.ID, X: p.X, Y: p.Y, W: p.W, H: p.H})
 		}
@@ -100,8 +98,9 @@ func Arrange(panels []config.Panel, configured, columns int) []Cell {
 // they are taller than the window.
 type Grid struct {
 	// Edit is edit mode: the tiles can be dragged by the head to move
-	// them, by the corner to resize them, and moved and resized with the
-	// arrow keys, while the grid shows all the config's columns.
+	// them, by any edge or corner to resize them, and moved and resized
+	// with the arrow keys, while the grid shows all the config's
+	// columns.
 	Edit bool
 	// Covered is set while a menu over the grid takes the keys, so the
 	// arrow keys move no panel behind it.
@@ -214,7 +213,7 @@ type Action struct {
 
 // Movable reports whether the last Layout let the panels move: it was in
 // edit mode, and showed all the config's columns, so the cells it showed
-// are the config's, compacted.
+// are the config's.
 func (g *Grid) Movable() bool { return g.Edit && g.fits }
 
 // MenuOpened reports whether the last Layout opened a tile's menu.
@@ -314,6 +313,11 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	if rows > 0 {
 		height += rows*rowH + (rows-1)*gap
 	}
+	if g.Edit && columns >= cfg.Grid.Columns {
+		// Room to scroll the last panel out of the top, so a drag can
+		// reach the empty rows below it.
+		height += max(area.Y-2*pad, 0)
+	}
 
 	overflow := max(height-area.Y, 0)
 	g.offset += g.scroll.Update(gtx.Metric, gtx.Source, gtx.Now, gesture.Vertical,
@@ -366,6 +370,9 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		mode = editOn
 	}
 	step := image.Pt(colW+gap, rowH+gap)
+	if mode == editMove {
+		cellGrid(gtx, th, origin, step, image.Pt(colW, rowH), columns)
+	}
 	var growth []Action         // panels Add panel made, grown
 	var preview image.Rectangle // where a dragged tile would go
 	refused := false            // and it cannot go there
@@ -384,16 +391,17 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		fewest.X = min(fewest.X, cfg.Grid.Columns)
 		// A panel Add panel made grows, but not while its tile is
 		// dragged: the drop would place it at its old size. A growth
-		// the host would refuse, as past the last row, waits for a
-		// layout that has room.
+		// with no room, as above the last row, waits for a layout that
+		// has room.
 		grow := func() {
 			if mode == editMove && g.grow[c.ID] && s.Info != nil && t.drag == dragNone {
-				if a, ok := grown(c, cfg.Grid.Columns, s.Info, fewest); ok {
+				switch a, smaller, room := grown(c, cells, cfg.Grid.Columns, s.Info, fewest); {
+				case !smaller:
+					delete(g.grow, c.ID)
+				case room:
 					if _, refused := landing(cfg, a.Cell); !refused {
 						growth = append(growth, a)
 					}
-				} else {
-					delete(g.grow, c.ID)
 				}
 			}
 		}
@@ -489,10 +497,29 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	return layout.Dimensions{Size: area}, actions
 }
 
+// cellGrid outlines the cells in view that a panel can be dropped on,
+// columns wide, from origin, step px apart and size px large.
+func cellGrid(gtx layout.Context, th *theme.Theme, origin, step, size image.Point, columns int) {
+	ink := th.Border
+	ink.A /= 2
+	rr := gtx.Dp(theme.RadiusLarge)
+	view := gtx.Constraints.Max.Y
+	for y := 0; origin.Y+y*step.Y < view; y++ {
+		top := origin.Y + y*step.Y
+		if top+size.Y < 0 {
+			continue
+		}
+		for x := range columns {
+			r := image.Rectangle{Min: image.Pt(origin.X+x*step.X, top)}
+			r.Max = r.Min.Add(size)
+			strokeRRect(gtx, r, rr, gtx.Dp(1), ink)
+		}
+	}
+}
+
 // landing is where cell to ends up once placed on cfg, with the panels
-// in its way moved and the grid compacted again, or to itself, refused,
-// if it cannot be placed there. It is where a dragged tile is shown to
-// go.
+// in its way moved down, or to itself, refused, if it cannot be placed
+// there. It is where a dragged tile is shown to go.
 func landing(cfg config.Config, to Cell) (_ Cell, refused bool) {
 	cfg.Panels = slices.Clone(cfg.Panels)
 	if cfg.Place(to.ID, to.X, to.Y, to.W, to.H) != nil {
@@ -555,33 +582,68 @@ func keyChange(a Action) func(*config.Config) error {
 
 // grown is the ActionPlace that makes cell c, on a grid columns wide,
 // as large as its plugin's default size, from info, and fewest cells,
-// if it is smaller in either dimension. It moves left as far as the
-// grid's right edge needs.
-func grown(c Cell, columns int, info *tesserav1.DescribeResponse, fewest image.Point) (Action, bool) {
-	def := image.Pt(int(min(info.GetDefaultSize().GetColumns(), 24)), int(min(info.GetDefaultSize().GetRows(), 1000)))
+// and whether it is smaller than that in either dimension. It grows
+// where it is, moved left as far as the grid's right edge needs, if the
+// other cells leave room there; otherwise in the first place, in
+// reading order, that has room, so it pushes no panel down. With no
+// room above the last row, room is false: it waits.
+func grown(c Cell, cells []Cell, columns int, info *tesserav1.DescribeResponse, fewest image.Point) (a Action, smaller, room bool) {
+	def := image.Pt(int(min(info.GetDefaultSize().GetColumns(), 24)), int(min(info.GetDefaultSize().GetRows(), config.MaxRows)))
 	w := min(max(c.W, def.X, fewest.X), columns)
 	h := max(c.H, def.Y, fewest.Y)
 	if w == c.W && h == c.H {
-		return Action{}, false
+		return Action{}, false, false
 	}
-	to := Cell{ID: c.ID, X: min(c.X, columns-w), Y: c.Y, W: w, H: h}
-	return Action{Kind: ActionPlace, Panel: c.ID, Cell: to}, true
+	others := slices.DeleteFunc(slices.Clone(cells), func(d Cell) bool { return d.ID == c.ID })
+	// in is the index of a cell in to's way, or -1.
+	in := func(to Cell) int { return slices.IndexFunc(others, to.overlaps) }
+	place := func(to Cell) Action { return Action{Kind: ActionPlace, Panel: c.ID, Cell: to} }
+	here := Cell{ID: c.ID, X: min(c.X, columns-w), Y: c.Y, W: w, H: h}
+	if here.Y+h <= config.MaxRows && in(here) < 0 {
+		return place(here), true, true
+	}
+	for to := (Cell{ID: c.ID, W: w, H: h}); to.Y+h <= config.MaxRows; {
+		k := in(to)
+		if k < 0 {
+			return place(to), true, true
+		}
+		to.X = others[k].X + others[k].W // past the cell in the way
+		if to.X+w > columns {
+			to.X, to.Y = 0, to.Y+1
+		}
+	}
+	return Action{}, true, false
 }
 
 // dragTarget is where cell c goes when its tile is dragged by by px, by
-// the head to move it or by the corner to resize it, on a grid columns
-// wide whose cells are step px apart. A resize stops at fewest cells,
-// or at c's size if that is less.
+// the head to move it or by edges to resize it, on a grid columns wide
+// whose cells are step px apart. A resize moves only the edges dragged,
+// and stops at fewest cells, or at c's size if that is less, and at the
+// grid's edges.
 func dragTarget(c Cell, kind dragKind, by f32.Point, step image.Point, columns int, fewest image.Point) Cell {
 	dx := int(math.Round(float64(by.X) / float64(max(step.X, 1))))
 	dy := int(math.Round(float64(by.Y) / float64(max(step.Y, 1))))
-	switch kind {
-	case dragMove:
+	if kind == dragMove {
 		c.X = min(max(c.X+dx, 0), columns-c.W)
 		c.Y = max(c.Y+dy, 0)
-	case dragResize:
-		c.W = min(max(c.W+dx, min(fewest.X, c.W), 1), columns-c.X)
-		c.H = max(c.H+dy, min(fewest.Y, c.H), 1)
+		return c
+	}
+	least := image.Pt(max(min(fewest.X, c.W), 1), max(min(fewest.Y, c.H), 1))
+	if kind&edgeRight != 0 {
+		c.W = min(max(c.W+dx, least.X), columns-c.X)
+	}
+	if kind&edgeLeft != 0 {
+		right := c.X + c.W
+		c.X = min(max(c.X+dx, 0), right-least.X)
+		c.W = right - c.X
+	}
+	if kind&edgeBottom != 0 {
+		c.H = max(c.H+dy, least.Y)
+	}
+	if kind&edgeTop != 0 {
+		bottom := c.Y + c.H
+		c.Y = min(max(c.Y+dy, 0), bottom-least.Y)
+		c.H = bottom - c.Y
 	}
 	return c
 }

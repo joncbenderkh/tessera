@@ -74,19 +74,18 @@ func TestArrange(t *testing.T) {
 			cell("disk", 3, 1, 1, 1), cell("processes", 0, 2, 2, 2), cell("calendar", 2, 2, 1, 2),
 			cell("weather", 3, 2, 1, 1), cell("network", 3, 3, 1, 1),
 		}},
-		{"disabled greeting", withoutGreeting, 0, 4, []Cell{
-			cell("clock", 0, 0, 1, 1), cell("compute", 1, 0, 2, 1), cell("disk", 3, 0, 1, 1),
-			cell("processes", 0, 1, 2, 2), cell("calendar", 2, 1, 1, 2),
-			cell("weather", 3, 1, 1, 1), cell("network", 3, 2, 1, 1),
+		{"disabled greeting leaves its row free", withoutGreeting, 0, 4, []Cell{
+			cell("clock", 0, 1, 1, 1), cell("compute", 1, 1, 2, 1), cell("disk", 3, 1, 1, 1),
+			cell("processes", 0, 2, 2, 2), cell("calendar", 2, 2, 1, 2),
+			cell("weather", 3, 2, 1, 1), cell("network", 3, 3, 1, 1),
 		}},
 		{"removed from a column", slices.Delete(slices.Clone(column), 1, 2), 2, 2, []Cell{
-			cell("a", 0, 0, 1, 1), cell("d", 1, 0, 1, 2), cell("c", 0, 1, 1, 1), cell("e", 1, 2, 1, 1),
+			cell("a", 0, 0, 1, 1), cell("d", 1, 0, 1, 2), cell("c", 0, 2, 1, 1), cell("e", 1, 2, 1, 1),
 		}},
-		// below cannot rise past wide, which tall keeps from rising.
-		{"never passes a panel above it", []config.Panel{
+		{"keeps gaps", []config.Panel{
 			panel("tall", 1, 0, 1, 2), panel("wide", 0, 2, 2, 1), panel("below", 0, 5, 1, 1),
 		}, 2, 2, []Cell{
-			cell("tall", 1, 0, 1, 2), cell("wide", 0, 2, 2, 1), cell("below", 0, 3, 1, 1),
+			cell("tall", 1, 0, 1, 2), cell("wide", 0, 2, 2, 1), cell("below", 0, 5, 1, 1),
 		}},
 		{"two columns", withoutGreeting, 0, 2, []Cell{
 			cell("clock", 0, 0, 1, 1), cell("compute", 0, 1, 2, 1), cell("disk", 0, 2, 1, 1),
