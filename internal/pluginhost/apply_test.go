@@ -3,6 +3,8 @@
 package pluginhost
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -354,5 +356,60 @@ func TestSetColumnsRelaunchesNothing(t *testing.T) {
 	}
 	if s := m.States()[0]; s.State != Crashed {
 		t.Errorf("p0 %v, want still crashed", s.State)
+	}
+}
+
+// A panel of another layout is another panel: showing it launches its
+// plugin afresh, though it has the same id and plugin.
+func TestApplyAnotherLayoutRelaunches(t *testing.T) {
+	dir := install(t, "clock")
+	logger, _ := newLogger()
+	m := StartWith(panels("clock"), dir, logger, fast)
+	defer m.Close()
+	before := waitFor(t, m, "p0", "live", is(Live))
+	same := panels("clock")
+	m.Apply(same)
+	if s := m.States()[0]; s.State != Live || !s.Since.Equal(before.Since) {
+		t.Fatalf("the same layout again: %v since %v, want live as before", s.State, s.Since)
+	}
+	focus := panels("clock")
+	if err := focus.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	m.Apply(focus)
+	if s := m.States()[0]; s.State != Starting {
+		t.Errorf("in layout Focus: %v, want the plugin launched afresh", s.State)
+	}
+	waitFor(t, m, "p0", "live again", is(Live))
+}
+
+// Renamed, the layout shown is the same layout: its panels stay.
+func TestApplyRenamedLayoutKeepsPanels(t *testing.T) {
+	dir := install(t, "clock")
+	logger, _ := newLogger()
+	m := StartWith(panels("clock"), dir, logger, fast)
+	defer m.Close()
+	before := waitFor(t, m, "p0", "live", is(Live))
+	home := panels("clock")
+	if err := home.RenameLayout("Home"); err != nil {
+		t.Fatal(err)
+	}
+	m.RenameLayout(config.DefaultLayout, "Home")
+	m.Apply(home)
+	if s := m.States()[0]; s.State != Live || !s.Since.Equal(before.Since) {
+		t.Errorf("after a rename: %v since %v, want live as before", s.State, s.Since)
+	}
+}
+
+// Settings tried for a panel of another layout than the one shown are
+// refused, though a panel there has the id.
+func TestTrySettingsInAnotherLayout(t *testing.T) {
+	dir := install(t, "clock")
+	logger, _ := newLogger()
+	m := StartWith(panels("clock"), dir, logger, fast)
+	defer m.Close()
+	waitFor(t, m, "p0", "live", is(Live))
+	if err := m.TrySettingsIn(context.Background(), "Focus", "p0", nil); !errors.Is(err, ErrOtherLayout) {
+		t.Errorf("for Focus: %v, want ErrOtherLayout", err)
 	}
 }
