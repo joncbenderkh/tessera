@@ -121,9 +121,12 @@ host                                    plugin
 - **Configure** is called again whenever the panel's settings or size
   change. `size` is the panel's `w` and `h` in the config, which a
   narrow window's layout does not change; `shown_size` is the size the
-  panel is shown at, as wide as `size` or as the window's columns,
-  whichever is less, and it changes as the window is resized across
-  a column count. That configures a live plugin again, but, unlike a
+  panel is shown at: `size` in a window that shows all the grid's
+  columns, and in one that shows fewer, its size in the layout's
+  arrangement for that many, which is as wide as `size` or as the
+  window's columns, whichever is less, and as tall, until the user
+  arranges it otherwise. It changes as the window is resized across
+  a column count, or the arrangement changes. That configures a live plugin again, but, unlike a
   change to the config, restarts no panel that failed or whose views
   went over a limit. A plugin should lay its view out for `shown_size`;
   a host from before it leaves it unset. A watching plugin then sends a

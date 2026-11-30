@@ -77,6 +77,7 @@ panels:
 | `panels[].enabled` | `false` hides the panel. Defaults to `true`. |
 | `panels[].x`, `y` | Zero-based column and row of the panel's top-left cell. See [Grid](#grid). |
 | `panels[].w`, `h` | Width and height in cells, each at least 1. A panel ends by row 1000: `y` + `h` is at most 1000. |
+| `panels[].narrow` | Where the panel goes in a window that shows fewer of the grid's columns, by how many it shows: `2: {x: 0, y: 3, w: 2, h: 1}`. See [Narrow windows](#narrow-windows). |
 | `panels[].settings` | Settings passed to the plugin. Their schema comes from the plugin; see [Settings](#settings). |
 
 Unknown fields are errors, so a misspelt key is reported rather than
@@ -152,13 +153,63 @@ Narrow windows show fewer columns: at most two at 1000 dp (logical
 pixels) or less, and one at 560 dp or less. No window shows a column
 narrower than 200 dp, so many columns need a wide window: 1440 dp shows
 at most six. Large text widens that minimum to what a failed panel's
-Restart and Logs buttons need side by side. With fewer columns than
-the config, the panels flow left to right and top to bottom in that
-order of their `y` and then `x`, without the gaps, each at most as
-wide as the window's columns, and keep their heights. Plugins are told
-both the size in the config and the size they are shown at, and are
-configured again when a window's width changes the second. A separate
-arrangement per window width is TESS-12.
+Restart and Logs buttons need side by side. A window with fewer
+columns than the config shows the arrangement for that many (see
+[Narrow windows](#narrow-windows)). Plugins are told both the size in
+the config and the size they are shown at, and are configured again
+when a window's width, or the arrangement it shows, changes the second.
+
+#### Narrow windows
+
+A window that shows fewer columns than the grid has an arrangement of
+its own for that many, which is shared by every window showing as
+many, whatever its width or text size. Until edit mode changes it, the
+panels flow there left to right and top to bottom in the order of
+their `y` and then `x`, without the gaps, each at most as wide as the
+window's columns, and keep their heights.
+
+Moving or resizing a panel in edit mode in such a window arranges the
+panels for that many columns: each enabled panel's place there, as
+the window shows it, is saved in its `narrow`, under the number of
+columns, and the change is made to those places alone; the grid's own
+`x`, `y`, `w`, and `h`, and other counts' arrangements, stay as they
+are. From then on, while any panel, enabled or not, has a place
+there, each enabled panel goes where its `narrow` puts it,
+and one with no place there, as a panel added or enabled since, goes
+to the first place, in reading order from the top, with room for it,
+at most as wide as the window's columns, until a change in that
+window saves it. Enabling a panel puts it back in its place in each
+arrangement it has one in, moving the panels in its way down there,
+as on the grid. **Reset this width's arrangement** in edit mode's
+**Layout…** menu drops the arrangement for the columns the window
+shows, so the panels flow there again, with an Undo in the message
+that follows, which puts it back unless the panels have been arranged
+for as many columns again since, another layout is shown, or a place
+it puts back overlaps another panel's, as one enabled since.
+
+```yaml
+grid:
+  columns: 4
+  row_height: 180
+panels:
+  - id: clock
+    plugin: clock
+    x: 2
+    y: 0
+    w: 2
+    h: 1
+    narrow:
+      2: {x: 0, y: 3, w: 2, h: 1}
+      1: {x: 0, y: 5, w: 1, h: 1}
+```
+
+tessera versions from before arrangements refuse a file with
+`narrow`; remove it to use such a version. A count in `narrow` is
+from 1 to one less than `grid.columns`, so
+lowering `grid.columns` to a count a panel names is an error until that
+count is removed too. A place there must fit that many columns and end
+by row 1000, and, among the enabled panels, overlap no other place for
+the same count.
 
 A plugin can ask for a least size: the room its view needs, which the
 host turns into cells for the row height and column width at the time.
@@ -281,9 +332,11 @@ after removing them.
 - **Layout…** in that bar has **New layout…**, which asks for a name
   and adds a copy of the layout shown, with its panels and their
   settings, after it, and shows it; **Rename layout…**, for the layout
-  shown; and, with more than one layout, **Delete layout**, which
+  shown; with more than one layout, **Delete layout**, which
   deletes the layout shown and shows the one before it (the next, for
-  the first), with an Undo in the message that follows.
+  the first), with an Undo in the message that follows; and, in a
+  window that shows fewer columns than the grid, once the panels are
+  arranged for that many, **Reset this width's arrangement**.
 - **Add panel…** in that bar lists the plugins installed in the plugins
   directory; the one chosen gets a one-cell panel in the first free
   cell, with the plugin's name as its `id` (`clock`, then `clock-2`,
@@ -291,15 +344,20 @@ after removing them.
   plugin's default size and the least size it asks for: where it is,
   moved left if the grid's edge is in the way, if no panel is in the
   way there, or else in the first place, in reading order, with room
-  for that size, so no panel is pushed down. It grows only while the
-  window shows all the grid's columns, as other resizing needs. A
+  for that size, so no panel is pushed down. It grows only on the
+  grid's own places, so only while the window shows all the grid's
+  columns. A
   growth with no room above the last row waits until another change
   makes room. One still waiting when edit mode ends stays one cell.
+  In a narrower window it waits too, shown in its arrangement there
+  as one cell, which a change there can make larger.
 
-Moving and resizing need the window to show all the grid's columns;
-in a narrower window, edit mode can still disable, enable, and add
-panels. No window shows more than 7 columns, so a grid with more can
-be moved and resized only in the file.
+In a window that shows fewer than all the grid's columns, moving and
+resizing arrange the panels for that many, as
+[Narrow windows](#narrow-windows) says, and edit mode's hint says
+how many of the layout's columns the window shows. No window shows
+more than 7 columns, so the grid's own places in a grid with more
+can be changed only in the file.
 
 A change is saved at once. One that could not be saved stays in the
 window, as [above](#configuration) says, and repeating it does not
