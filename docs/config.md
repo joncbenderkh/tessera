@@ -189,22 +189,26 @@ after removing them.
 
 - Drag a panel by its head to move it anywhere on the grid, or by any
   edge or corner to resize it from that side; it snaps to whole cells,
-  and the grid shows where it will go, in the error colour if it
-  cannot go there, as past the last row. It stays where it is dropped,
-  gaps and all. The panels in its way move down just below it, and
-  any those push into move down in turn; no other panel moves.
+  which edit mode outlines, and the grid shows where it will go, in
+  the error colour if it cannot go there, as past the last row. It
+  stays where it is dropped, gaps and all. The panels in its way move
+  down just below it, and any those push into move down in turn; no
+  other panel moves.
   A drag reaches only the rows in view: the grid does not scroll by
   itself, though the mouse wheel scrolls it during a drag, and a drag
   ends with no change if its panel scrolls out of view, or on Escape.
-  The arrow keys move a panel further.
+  In edit mode the grid scrolls a window's height past the last panel,
+  to the empty rows below it. The arrow keys move a panel further.
 - With a panel's head focused (click it, or Tab to it), the arrow keys
   move it one cell, and Shift with the arrow keys makes it wider,
   narrower, taller, or shorter from its top left corner. Moving up or
   down onto other panels jumps past them, and only them: down, to just
   below them, pushing down any panels there; up, to just above them if
   those cells are free, or else onto their top row, pushing them down.
-  Moving sideways or growing, like dragging, moves the panels in its
-  way down.
+  Like a drop, a move pushes down every panel overlapping where it
+  lands, so a wide panel moving onto a tall one's top row pushes down
+  the panels beside it there too. Moving sideways or growing, like
+  dragging, moves the panels in its way down.
 - Neither a drag nor the keys make a panel smaller than its plugin
   asks for; one smaller already, as the file can make it, can grow
   but not shrink.
@@ -220,10 +224,12 @@ after removing them.
   directory; the one chosen gets a one-cell panel in the first free
   cell, with the plugin's name as its `id` (`clock`, then `clock-2`,
   and so on). Once its plugin has started, the panel grows to the
-  plugin's default size and the least size it asks for, moving left
-  if the grid's edge is in the way. It grows only while the window
-  shows all the grid's columns, as other resizing needs. A growth
-  that would push a panel past the last row waits until another change
+  plugin's default size and the least size it asks for: where it is,
+  moved left if the grid's edge is in the way, if no panel is in the
+  way there, or else in the first place, in reading order, with room
+  for that size, so no panel is pushed down. It grows only while the
+  window shows all the grid's columns, as other resizing needs. A
+  growth with no room above the last row waits until another change
   makes room. One still waiting when edit mode ends stays one cell.
 
 Moving and resizing need the window to show all the grid's columns;
