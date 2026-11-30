@@ -105,11 +105,28 @@ func (c Config) At(columns int) Config {
 	return v
 }
 
-// InArrangement applies change to the layout shown as a window that
+// ForColumns is change, as a window that shows columns of the grid's
+// columns makes it: in the arrangement for that many (see
+// InArrangement), or to the grid itself if columns is 0. Made for
+// fewer, it is refused if the grid no longer has more columns than
+// that: the panels a window that wide shows are not those it saw.
+func ForColumns(columns int, change Change) Change {
+	if columns == 0 {
+		return change
+	}
+	return func(c *Config) error {
+		if columns >= c.Grid.Columns {
+			return fmt.Errorf("the grid no longer has more than %d columns", columns)
+		}
+		return c.InArrangement(columns, change)
+	}
+}
+
+// InArrangement makes change to the layout shown as a window that
 // shows columns of the grid's columns has it (see At), and keeps where
 // that leaves each enabled panel as the arrangement for that many: a
 // change in a narrower window arranges it alone. For all the columns,
-// it applies change to c.
+// it makes change to c itself.
 func (c *Config) InArrangement(columns int, change Change) error {
 	return c.inArrangement(columns, change, func(Panel) bool { return true })
 }
@@ -184,7 +201,9 @@ func (c Config) Spots(columns int) map[string]Spot {
 // are left out. It is refused if any panel, enabled or not, has a spot
 // for that many again, as the panels were arranged for it since, or
 // the grid no longer has more columns, or if a spot it puts back now
-// overlaps another, as of a panel enabled since.
+// overlaps another, as of a panel enabled since. A spot outside the
+// grid can only come from a grid changed since, which the first check
+// refuses; Validate catches any other.
 func (c *Config) RestoreArrangement(columns int, spots map[string]Spot) error {
 	if columns < 1 || columns >= c.Grid.Columns {
 		return fmt.Errorf("the grid no longer has more than %d columns", columns)

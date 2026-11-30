@@ -33,16 +33,20 @@ func (c Config) Validate() error {
 	return c.validate(func(string, Panel) bool { return false })
 }
 
-// validate is Validate, skipping the settings of the panels known
-// reports, by layout name and panel, as checked already.
-func (c Config) validate(known func(layout string, p Panel) bool) error {
+// settingsChecked reports whether panel p's settings, in the layout
+// named layout, are known to be valid already, so Validate need not
+// check them again.
+type settingsChecked func(layout string, p Panel) bool
+
+// validate is Validate, skipping the settings checked reports.
+func (c Config) validate(checked settingsChecked) error {
 	var errs []error
 	if c.Version != SchemaVersion {
 		errs = append(errs, fmt.Errorf("version %d is not supported (want %d)", c.Version, SchemaVersion))
 	}
 	errs = append(errs, c.validateThemes()...)
-	errs = append(errs, c.validateLayouts(known)...)
-	for _, err := range validateGrid(c.Grid, c.Panels, func(p Panel) bool { return known(c.ShownLayout(), p) }) {
+	errs = append(errs, c.validateLayouts(checked)...)
+	for _, err := range validateGrid(c.Grid, c.Panels, func(p Panel) bool { return checked(c.ShownLayout(), p) }) {
 		if len(c.Layouts) > 0 {
 			err = fmt.Errorf("layout %q: %w", c.Layout, err)
 		}
@@ -52,8 +56,8 @@ func (c Config) validate(known func(layout string, p Panel) bool) error {
 }
 
 // validateGrid checks a layout's grid and its panels, but not the
-// settings of those known reports as checked already.
-func validateGrid(g Grid, panels []Panel, known func(Panel) bool) []error {
+// settings of those checked reports.
+func validateGrid(g Grid, panels []Panel, checked func(Panel) bool) []error {
 	var errs []error
 	c := Config{Grid: g, Panels: panels}
 	if c.Grid.Columns < 1 || c.Grid.Columns > maxColumns {
@@ -87,10 +91,10 @@ func validateGrid(g Grid, panels []Panel, known func(Panel) bool) []error {
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			}
 		}
-		if known(p) {
-			// Checked when they were read or last changed.
-		} else if err := checkSettings(p.Settings, "settings"); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		if !checked(p) {
+			if err := checkSettings(p.Settings, "settings"); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			}
 		}
 		if p.W < 1 || p.H < 1 {
 			errs = append(errs, fmt.Errorf("%s: w and h must be at least 1, got %dx%d", name, p.W, p.H))

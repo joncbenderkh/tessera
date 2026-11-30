@@ -106,7 +106,7 @@ func CheckLayoutName(name string) error {
 
 // validateLayouts checks the layouts' names and the grid and panels of
 // each one not shown; Validate checks those of the one shown.
-func (c Config) validateLayouts(known func(layout string, p Panel) bool) []error {
+func (c Config) validateLayouts(checked settingsChecked) []error {
 	if len(c.Layouts) == 0 {
 		if c.Layout != "" {
 			return []error{fmt.Errorf("layout %q: the file has no layouts", c.Layout)}
@@ -124,7 +124,7 @@ func (c Config) validateLayouts(known func(layout string, p Panel) bool) []error
 		}
 		seen[l.Name] = true
 		if l.Name != c.Layout {
-			for _, err := range validateGrid(l.Grid, l.Panels, func(p Panel) bool { return known(l.Name, p) }) {
+			for _, err := range validateGrid(l.Grid, l.Panels, func(p Panel) bool { return checked(l.Name, p) }) {
 				errs = append(errs, fmt.Errorf("layout %q: %w", l.Name, err))
 			}
 		}

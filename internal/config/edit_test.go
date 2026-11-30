@@ -4,7 +4,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -104,5 +106,29 @@ func TestEditChecksChangedSettingsOnly(t *testing.T) {
 	d.Panels[0].Settings = bad
 	if _, _, err := Edit(d, func(c *Config) error { return c.Place("c", 3, 3, 1, 1) }); err != nil {
 		t.Errorf("single layout: %v", err)
+	}
+}
+
+// BenchmarkEdit is a drag's frame: a move on 30 panels with long
+// settings, in two layouts. Edit checks no settings the move leaves
+// alone, so it stays well under a millisecond however long they are.
+func BenchmarkEdit(b *testing.B) {
+	c := Default()
+	c.Grid.Columns = 6
+	note := strings.Repeat("A line of a long note. ", 400) // about 9 KB
+	for i := range 30 {
+		c.Panels = append(c.Panels, Panel{ID: fmt.Sprint("p", i), Plugin: "notes", X: i % 6, Y: i / 6 * 2, W: 1, H: 2,
+			Settings: Settings{"title": "Note", "body": note}})
+	}
+	if err := c.AddLayout("Focus"); err != nil {
+		b.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, _, err := Edit(c, func(c *Config) error { return c.Place("p0", 0, 20, 1, 2) }); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

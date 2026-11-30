@@ -237,31 +237,18 @@ type Action struct {
 
 // Change is the config change a, an ActionPlace, ActionStep or
 // ActionResize, asks for, as the host makes it and the grid previews
-// it; nil for other kinds. With Columns set, it is made in the
-// arrangement for that many (see config.Config.InArrangement), and
-// refused if the grid no longer has more columns than that: the panels
-// a window that wide shows are not those a saw.
+// it, for a window that shows a.Columns (see config.ForColumns); nil
+// for other kinds.
 func (a Action) Change() config.Change {
-	var change config.Change
 	switch a.Kind {
 	case ActionPlace:
-		change = func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) }
+		return config.ForColumns(a.Columns, func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) })
 	case ActionStep:
-		change = func(c *config.Config) error { return c.Step(a.Panel, a.Step.X, a.Step.Y) }
+		return config.ForColumns(a.Columns, func(c *config.Config) error { return c.Step(a.Panel, a.Step.X, a.Step.Y) })
 	case ActionResize:
-		change = func(c *config.Config) error { return c.Resize(a.Panel, a.Step.X, a.Step.Y) }
-	default:
-		return nil
+		return config.ForColumns(a.Columns, func(c *config.Config) error { return c.Resize(a.Panel, a.Step.X, a.Step.Y) })
 	}
-	if a.Columns == 0 {
-		return change
-	}
-	return func(c *config.Config) error {
-		if a.Columns >= c.Grid.Columns {
-			return fmt.Errorf("the grid no longer has more than %d columns", a.Columns)
-		}
-		return c.InArrangement(a.Columns, change)
-	}
+	return nil
 }
 
 // Movable reports whether the last Layout let the panels move: it was in
@@ -357,14 +344,6 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 	// The layout as this window shows it, which edit mode changes.
 	view := cfg.At(columns)
 	cells := Arrange(view.Panels, columns, columns)
-	// stamp gives a move from this window the columns it shows, if fewer
-	// than the grid's: the arrangement it changes.
-	stamp := func(a Action) Action {
-		if columns < cfg.Grid.Columns {
-			a.Columns = columns
-		}
-		return a
-	}
 	colW := max((content-gap*(columns-1))/columns, 0)
 	rowH := max(gtx.Dp(unit.Dp(cfg.Grid.RowHeight)), least.Y)
 	if colW < least.X {
@@ -501,16 +480,16 @@ func (g *Grid) Layout(gtx layout.Context, th *theme.Theme, cfg config.Config, st
 		if mode == editMove {
 			if t.drag != dragNone {
 				var to Cell
-				to, refused = landing(cfg, stamp(Action{Kind: ActionPlace, Panel: c.ID, Cell: dragTarget(c, t.drag, t.dragBy, step, columns, fewest)}), columns)
+				to, refused = landing(cfg, shownIn(Action{Kind: ActionPlace, Panel: c.ID, Cell: dragTarget(c, t.drag, t.dragBy, step, columns, fewest)}, cfg, columns), columns)
 				preview = image.Rectangle{Min: origin.Add(image.Pt(to.X*step.X, to.Y*step.Y))}
 				preview.Max = preview.Min.Add(image.Pt(to.W*step.X-gap, to.H*step.Y-gap))
 			}
 			if t.dropped != dragNone {
 				if to := dragTarget(c, t.dropped, t.dragBy, step, columns, fewest); to != c {
-					actions = append(actions, stamp(Action{Kind: ActionPlace, Panel: c.ID, Cell: to}))
+					actions = append(actions, shownIn(Action{Kind: ActionPlace, Panel: c.ID, Cell: to}, cfg, columns))
 				}
 			}
-			g.keyActions(&actions, cfg, c, t.keys, fewest, stamp, columns)
+			g.keyActions(&actions, cfg, c, t.keys, fewest, columns)
 		}
 		grow()
 		if t.open && !wasOpen {
@@ -587,6 +566,16 @@ func cellGrid(gtx layout.Context, th *theme.Theme, origin, step, size image.Poin
 	}
 }
 
+// shownIn is a, a move from a window that shows columns of cfg's
+// columns: with Columns set if that is fewer than all, so it changes
+// the arrangement for that many.
+func shownIn(a Action, cfg config.Config, columns int) Action {
+	if columns < cfg.Grid.Columns {
+		a.Columns = columns
+	}
+	return a
+}
+
 // landing is where a, an ActionPlace, puts its panel, as a window
 // columns wide shows cfg once the host has made a's change, with the
 // panels in its way moved down; or a's cell, refused, if the host would
@@ -608,16 +597,17 @@ func cellOf(cfg config.Config, id string, columns int) Cell {
 }
 
 // keyActions adds to actions those of keys, the arrow keys pressed on
-// cell c's tile this frame, stamped with the columns a window columns
-// wide shows. Each is made in turn to cfg as the host makes it, so each
+// cell c's tile this frame, in a window that shows columns of cfg's
+// (see shownIn). Each is made in turn to cfg as the host makes it, so each
 // resize is held to fewest cells from where the keys before it leave
 // the panel. A change the host would refuse, as past the last row,
 // leaves the layout as it was; a resize that changes nothing, so, or
-// at the grid's edge, is dropped.
-func (g *Grid) keyActions(actions *[]Action, cfg config.Config, c Cell, keys []Action, fewest image.Point, stamp func(Action) Action, columns int) {
+// at the grid's edge, is dropped. It returns cfg as the keys leave it,
+// which the host's config is once it has made the actions added.
+func (g *Grid) keyActions(actions *[]Action, cfg config.Config, c Cell, keys []Action, fewest image.Point, columns int) config.Config {
 	for _, a := range keys {
 		a.Panel = c.ID
-		a = stamp(a)
+		a = shownIn(a, cfg, columns)
 		was := cellOf(cfg, c.ID, columns)
 		if a.Kind == ActionResize {
 			// Never below the least size, or below the panel's size
@@ -634,6 +624,7 @@ func (g *Grid) keyActions(actions *[]Action, cfg config.Config, c Cell, keys []A
 		*actions = append(*actions, a)
 		g.follow = c.ID
 	}
+	return cfg
 }
 
 // grown is the ActionPlace that makes cell c, on a grid columns wide,

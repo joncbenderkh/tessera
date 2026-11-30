@@ -44,7 +44,7 @@ func Edit(c Config, change Change) (next Config, changed bool, err error) {
 // a valid config, in the same layout: checking them again would find
 // nothing, and costs as much as the settings are long, on every frame
 // of a drag.
-func unchangedSettings(was Config) func(layout string, p Panel) bool {
+func unchangedSettings(was Config) settingsChecked {
 	type key struct{ layout, id string }
 	settings := map[key]Settings{}
 	layouts := was.stored()
@@ -80,15 +80,15 @@ func (c *Config) normalize() {
 	if len(c.Themes) == 0 {
 		c.Themes = nil
 	}
-	norm := func(panels []Panel) {
+	withoutEmptySpots := func(panels []Panel) {
 		for i := range panels {
 			if len(panels[i].Narrow) == 0 {
 				panels[i].Narrow = nil
 			}
 		}
 	}
-	norm(c.Panels)
+	withoutEmptySpots(c.Panels)
 	for i := range c.Layouts {
-		norm(c.Layouts[i].Panels)
+		withoutEmptySpots(c.Layouts[i].Panels)
 	}
 }

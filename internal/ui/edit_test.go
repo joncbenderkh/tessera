@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1460,6 +1461,58 @@ func TestLandingMatchesCommit(t *testing.T) {
 				t.Fatalf("seed %d, %+v: landing %v, refused %t; commit %v, %v", seed, a, got, refused, cellOf(commit, a.Panel, columns), err)
 			}
 			cfg = commit
+		}
+	}
+}
+
+// The arrow keys' preview is the host's commit: for random key
+// sequences on random layouts, at any width, the config the grid's
+// preview ends at is the one the host reaches by making the actions it
+// sent, each carrying the columns shown, and a resize it sent changes
+// the panel's size.
+func TestKeyActionsMatchCommit(t *testing.T) {
+	g := &Grid{}
+	for seed := range uint64(200) {
+		r := rand.New(rand.NewPCG(seed, 41))
+		cfg := gridConfig(nil)
+		cfg.Grid.Columns = 2 + r.IntN(5)
+		for i := range 2 + r.IntN(6) {
+			id := fmt.Sprint("p", i)
+			if next, _, err := config.Edit(cfg, func(c *config.Config) error { return c.Add(id, "clock") }); err == nil {
+				cfg = next
+			}
+		}
+		columns := cfg.Grid.Columns
+		if r.IntN(2) == 0 {
+			columns = 1 + r.IntN(cfg.Grid.Columns-1)
+		}
+		id := fmt.Sprint("p", r.IntN(len(cfg.Panels)))
+		var keys []Action
+		for range 1 + r.IntN(8) {
+			kind := ActionStep
+			if r.IntN(2) == 0 {
+				kind = ActionResize
+			}
+			keys = append(keys, Action{Kind: kind, Step: image.Pt(r.IntN(3)-1, r.IntN(3)-1)})
+		}
+		fewest := image.Pt(1+r.IntN(2), 1+r.IntN(2))
+		var actions []Action
+		preview := g.keyActions(&actions, cfg, cellOf(cfg, id, columns), keys, fewest, columns)
+		commit := cfg
+		for _, a := range actions {
+			if want := shownIn(Action{}, cfg, columns).Columns; a.Columns != want {
+				t.Fatalf("seed %d: %+v carries %d columns, want %d", seed, a, a.Columns, want)
+			}
+			was := cellOf(commit, id, columns)
+			if next, _, err := config.Edit(commit, a.Change()); err == nil {
+				commit = next
+			}
+			if now := cellOf(commit, id, columns); a.Kind == ActionResize && now.W == was.W && now.H == was.H {
+				t.Fatalf("seed %d: %+v sent, but changes no size", seed, a)
+			}
+		}
+		if !reflect.DeepEqual(preview, commit) {
+			t.Fatalf("seed %d, keys %v at %d columns: preview %v, commit %v", seed, keys, columns, cellOf(preview, id, columns), cellOf(commit, id, columns))
 		}
 	}
 }

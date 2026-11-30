@@ -64,7 +64,7 @@ func changeFor(a ui.Action, cfg config.Config) config.Change {
 func changeIn(a ui.Action, cfg config.Config) config.Change {
 	switch a.Kind {
 	case ui.ActionPlace, ui.ActionStep, ui.ActionResize:
-		return a.Change() // as the grid previews it
+		return a.Change()
 	case ui.ActionUnarrange:
 		return func(c *config.Config) error {
 			c.Unarrange(a.Columns)

@@ -386,7 +386,7 @@ func Save(path string, c Config) error {
 // updated, and was left as it was.
 var ErrChanged = errors.New("the file changed while it was being updated")
 
-// Update reads the config at path, applies change to it through Edit,
+// Update reads the config at path, makes change to it through Edit,
 // and saves it. If Edit refuses the change, Update returns why. If
 // change leaves the config as it was, the file is not rewritten, since
 // a save drops its comments. If the file's contents change meanwhile,
