@@ -136,6 +136,39 @@ func TestSetColumnsConfiguresShownSize(t *testing.T) {
 	}
 }
 
+// In a window that shows fewer columns than the grid, a panel is shown
+// at its size in the arrangement for that many, and configured again
+// when Apply changes that size alone.
+func TestShownSizeInArrangement(t *testing.T) {
+	dir := install(t, "clock")
+	logger, _ := newLogger()
+	cfg := panels("clock")
+	cfg.Panels[0].W = 3
+	cfg.Panels[0].Narrow = map[int]config.Spot{2: {X: 0, Y: 0, W: 1, H: 2}}
+	m := StartWith(cfg, dir, logger, fast)
+	defer m.Close()
+	waitFor(t, m, "p0", "live", is(Live))
+	await := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); countLines(m.Logs("p0"), want) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatalf("logs lack %q:\n%s", want, strings.Join(m.Logs("p0"), "\n"))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	m.SetColumns(2)
+	await("configured p0 map[] 3x1 shown 1x2")
+	taller := cfg
+	taller.Panels = slices.Clone(cfg.Panels)
+	taller.Panels[0].Narrow = map[int]config.Spot{2: {X: 0, Y: 0, W: 2, H: 3}}
+	m.Apply(taller)
+	await("configured p0 map[] 3x1 shown 2x3")
+	// Flowed in a window of 1 column, as it has no spot there.
+	m.SetColumns(1)
+	await("configured p0 map[] 3x1 shown 1x1")
+}
+
 func TestApplyRejectedSettingsCrash(t *testing.T) {
 	dir := install(t, "rejects-later")
 	logger, _ := newLogger()

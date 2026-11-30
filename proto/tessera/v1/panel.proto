@@ -134,9 +134,9 @@ message ConfigureRequest {
   // The panel's size in grid cells, as the config file has it.
   GridSize size = 3;
   // The size the panel is shown at, in grid cells: size, unless a
-  // window too narrow for the config's columns flows the panel into
-  // fewer columns than it spans. Lay the view out for this one. A host
-  // that predates it leaves it unset; use size then.
+  // window too narrow for the config's columns shows the panel in the
+  // layout's arrangement for fewer columns. Lay the view out for this
+  // one. A host that predates it leaves it unset; use size then.
   GridSize shown_size = 4;
 }
 
