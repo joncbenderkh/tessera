@@ -109,7 +109,12 @@ func validateGrid(g Grid, panels []Panel) []error {
 		}
 		placed = append(placed, placement{p, name})
 	}
-	return errs
+	return append(errs, validateNarrow(c.Grid, c.Panels, func(i int) string {
+		if id := c.Panels[i].ID; id != "" {
+			return fmt.Sprintf("panel %q", id)
+		}
+		return fmt.Sprintf("panels[%d]", i)
+	})...)
 }
 
 // ValidPluginName reports why name cannot be a plugin name, or nil.

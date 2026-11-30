@@ -147,9 +147,9 @@ func (w *live) run() (end, error) {
 		case <-pn.reshown: // this Configure sends the latest shown size too
 		default:
 		}
-		cfg, columns := m.config(pn)
+		cfg, shown := m.config(pn)
 		stop, _, err := w.call(func(ctx context.Context) error {
-			return configure(ctx, inst, cfg, columns, m.opts.CallTimeout)
+			return configure(ctx, inst, cfg, shown, m.opts.CallTimeout)
 		})
 		if stop != nil {
 			return *stop, true, nil
@@ -176,10 +176,10 @@ func (w *live) run() (end, error) {
 	// it takes them, and answers t. One that rejects them is configured
 	// again with its own. It reports whether run ends, and how.
 	tryOut := func(t trial) (end, bool, error) {
-		cfg, columns := m.config(pn)
+		cfg, shown := m.config(pn)
 		cfg.Settings = t.settings
 		stop, _, err := w.call(func(ctx context.Context) error {
-			return configure(ctx, inst, cfg, columns, m.opts.CallTimeout)
+			return configure(ctx, inst, cfg, shown, m.opts.CallTimeout)
 		})
 		if stop != nil {
 			if stop.exited {

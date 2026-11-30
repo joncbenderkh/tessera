@@ -162,9 +162,12 @@ plugin, and the host restarts it.
 `Configure` is called with the panel's settings and size when the
 plugin starts and again whenever they change. `Config.Size` is the
 size in the config file, and `Config.Shown` the size the panel is
-shown at, which is narrower in a window that shows fewer columns than
-the grid has; lay the view out for `Shown`. A window resized across a
-column count changes only `Shown`, and calls `Configure` again, so
+shown at, which in a window that shows fewer columns than the grid has
+is the size in the layout's arrangement for that many: as wide as
+`Size` or the window's columns until the user arranges it, and then
+whatever size they give it, wider or taller included. Lay the view out
+for `Shown`. A window resized across a column count, or a change to
+that arrangement, changes only `Shown`, and calls `Configure` again, so
 keep it cheap: refetch data only when the settings change.
 `Config.Decode` reads the settings into a struct as `encoding/json`
 would, but rejects a setting the struct has no field for, and matches

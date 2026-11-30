@@ -76,6 +76,37 @@ func TestChangeForResizeAfterStep(t *testing.T) {
 	}
 }
 
+// A move from a window that shows fewer columns than the grid arranges
+// the panels for that many, leaving the grid's own places; Reset drops
+// the arrangement. One from a window whose count the grid no longer
+// exceeds is refused.
+func TestChangeForArrangement(t *testing.T) {
+	cfg := layoutConfig() // 4 columns
+	place := ui.Action{Kind: ui.ActionPlace, Panel: "b", Cell: ui.Cell{ID: "b", X: 1, Y: 1, W: 1, H: 1}, Columns: 2}
+	got, err := edited(cfg, changeFor(place, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Panels[1].Narrow, map[int]config.Spot{2: {X: 1, Y: 1, W: 1, H: 1}}) || got.Panels[1].Y != 1 {
+		t.Errorf("b at row %d, narrow %v, want row 1 and its spot for 2 at column 1, row 1", got.Panels[1].Y, got.Panels[1].Narrow)
+	}
+	if cfg.Panels[1].Narrow != nil {
+		t.Errorf("the config given gained %v", cfg.Panels[1].Narrow)
+	}
+	reset, err := edited(got, changeFor(ui.Action{Kind: ui.ActionUnarrange, Columns: 2}, got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reset.Arranged(2) {
+		t.Error("still arranged for 2 after Reset")
+	}
+	narrower := layoutConfig()
+	narrower.Grid.Columns = 2
+	if _, err := edited(narrower, changeFor(place, narrower)); err == nil {
+		t.Error("arranged for 2 columns a grid that has only 2")
+	}
+}
+
 func TestChangeForIgnoresOtherActions(t *testing.T) {
 	for _, k := range []ui.ActionKind{ui.ActionConfigure, ui.ActionRestart, ui.ActionLogs, ui.ActionEvent} {
 		if changeFor(ui.Action{Kind: k, Panel: "a"}, layoutConfig()) != nil {
@@ -538,6 +569,58 @@ func TestChangeForRestoreOrigin(t *testing.T) {
 	}
 	if _, err := edited(other, changeFor(restore, other)); err == nil {
 		t.Error("restored over Third, a layout the Undo was not pressed over")
+	}
+}
+
+// The Undo of Reset puts the spots back, disabled panels' included,
+// unless the panels have been arranged for as many columns again.
+func TestChangeForRestoreArrangement(t *testing.T) {
+	cfg := layoutConfig()
+	cfg.Panels = append(cfg.Panels, config.Panel{ID: "off", Plugin: "clock", Enabled: new(bool), X: 1, Y: 0, W: 1, H: 1})
+	cfg.Panels[2].Narrow = map[int]config.Spot{2: {X: 1, Y: 3, W: 1, H: 1}}
+	arranged, err := edited(cfg, changeFor(ui.Action{Kind: ui.ActionStep, Panel: "a", Step: image.Pt(1, 0), Columns: 2}, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spots := arranged.Spots(2)
+	if len(spots) != 3 {
+		t.Fatalf("spots %v, want a, b and the disabled panel's", spots)
+	}
+	reset, err := edited(arranged, changeFor(ui.Action{Kind: ui.ActionUnarrange, Columns: 2}, arranged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := ui.Action{Kind: ui.ActionRestoreArrangement, Columns: 2, Spots: &spots, Origin: config.DefaultLayout}
+	back, err := edited(reset, changeFor(undo, reset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameGrid(back, arranged) {
+		t.Errorf("restored %+v, want %+v", back.Panels, arranged.Panels)
+	}
+	if _, err := edited(back, changeFor(undo, back)); err == nil {
+		t.Error("restored over an arrangement made since")
+	}
+	// Arranged again, with every panel that has a spot disabled since.
+	again, err := edited(reset, changeFor(ui.Action{Kind: ui.ActionStep, Panel: "a", Step: image.Pt(1, 0), Columns: 2}, reset))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := again.SetEnabled(id, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := edited(again, changeFor(undo, again)); err == nil {
+		t.Error("restored over an arrangement made since, its panels disabled")
+	}
+	// Into another layout than the one it was reset in.
+	other := reset
+	if err := other.AddLayout("Focus"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edited(other, changeFor(undo, other)); err == nil {
+		t.Error("restored into Focus an arrangement reset in Default")
 	}
 }
 

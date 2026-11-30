@@ -106,8 +106,9 @@ type Config struct {
 	// it.
 	Size Size
 	// Shown is the size the panel is shown at: Size, unless a window too
-	// narrow for the grid flows the panel into fewer columns. Lay the
-	// view out for this one. Configure is called again when it changes.
+	// narrow for the grid shows the layout's arrangement for fewer
+	// columns, where it can differ from Size either way. Lay the view
+	// out for this one. Configure is called again when it changes.
 	Shown Size
 }
 

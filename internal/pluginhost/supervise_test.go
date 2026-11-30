@@ -19,7 +19,7 @@ import (
 var fast = Options{Backoff: 20 * time.Millisecond, MaxAttempts: 3, CallTimeout: 300 * time.Millisecond}
 
 func panels(plugins ...string) config.Config {
-	var c config.Config
+	c := config.Config{Grid: config.Grid{Columns: 4}}
 	for i, p := range plugins {
 		c.Panels = append(c.Panels, config.Panel{ID: fmt.Sprint("p", i), Plugin: p, X: i, W: 1, H: 1})
 	}

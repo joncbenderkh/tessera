@@ -330,9 +330,9 @@ type ConfigureRequest struct {
 	// The panel's size in grid cells, as the config file has it.
 	Size *GridSize `protobuf:"bytes,3,opt,name=size,proto3" json:"size,omitempty"`
 	// The size the panel is shown at, in grid cells: size, unless a
-	// window too narrow for the config's columns flows the panel into
-	// fewer columns than it spans. Lay the view out for this one. A host
-	// that predates it leaves it unset; use size then.
+	// window too narrow for the config's columns shows the panel in the
+	// layout's arrangement for fewer columns. Lay the view out for this
+	// one. A host that predates it leaves it unset; use size then.
 	ShownSize     *GridSize `protobuf:"bytes,4,opt,name=shown_size,json=shownSize,proto3" json:"shown_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -160,7 +160,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 		configuring string                // the layout shown when configure opened
 		naming      ui.ConfigDialog       // the name for New layout… and Rename layout…
 		named       ui.ActionKind         // which of them naming is for
-		deleted     *ui.Action            // the Undo of the layout deleted last, if any
+		deleted     *ui.Action            // the Undo of the layout deleted, or the arrangement reset, last, if any
 		undoPanel   string                // the panel the toast's Undo enables, if any
 		undoLayout  string                // and the layout it is in
 		namingFrom  string                // the layout shown when naming opened
@@ -223,13 +223,17 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 			}
 			if id, ok := toast.Acted(behind); ok {
 				// The toast holds one action: the panel's Undo if
-				// undoPanel is set, else the deleted layout's.
+				// undoPanel is set, else the deleted layout's or the
+				// reset arrangement's.
 				if undoPanel == "" && id == layoutUndo {
 					if deleted != nil {
-						// Put back over the layout drawn last frame,
-						// which the file must still show.
+						// A layout put back over the layout drawn last
+						// frame, which the file must still show; an
+						// arrangement, into the layout it was reset in.
 						a := *deleted
-						a.Origin = drawn
+						if a.Origin == "" {
+							a.Origin = drawn
+						}
 						w.change(a)
 						deleted = nil
 					}
@@ -271,6 +275,7 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 				bgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, max(gtx.Constraints.Max.Y-top, 0))}
 				st := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 				adding := bar.Adding()
+				bar.Shown = grid.ShownColumns()
 				dims, chosen := bar.Layout(bgtx, th, w.cfg, installed, grid.EditHint())
 				st.Pop()
 				if bar.MenuOpened() {
@@ -335,6 +340,17 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 					}
 					continue
 				}
+				if a.Kind == ui.ActionUnarrange {
+					// The spots as they were dropped, after any reload
+					// it took.
+					if w.change(a) {
+						spots := w.before.Spots(a.Columns)
+						deleted = &ui.Action{Kind: ui.ActionRestoreArrangement, Columns: a.Columns, Spots: &spots, Origin: a.Origin}
+						undoPanel = ""
+						toast.ShowAction(fmt.Sprintf("Arrangement for %d columns reset", a.Columns), "Undo", layoutUndo)
+					}
+					continue
+				}
 				if changeFor(a, w.cfg) != nil {
 					switch changed := w.change(a); {
 					case a.Kind == ui.ActionEnable:
@@ -387,6 +403,9 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 						renamed(&shown)
 						renamed(&drawing)
 						renamed(&undoLayout)
+						if deleted != nil {
+							renamed(&deleted.Origin)
+						}
 					}
 				}
 			}
@@ -421,7 +440,8 @@ func run(window *app.Window, plugins *pluginhost.Manager, pluginDir string, cfg 
 }
 
 // layoutUndo is the tag of the toast whose Undo puts back the layout
-// deleted last; a panel's id tags those that enable a panel again.
+// deleted, or the arrangement reset, last; a panel's id tags those that
+// enable a panel again.
 const layoutUndo = "\x00layout"
 
 // nameSchema is the form naming a layout.

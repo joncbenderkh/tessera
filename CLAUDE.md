@@ -276,8 +276,9 @@ polled panel whose Render fails as stale, and passes input events on
 plugin status, the Edit layout toggle, and a theme toggle), dark and
 light themes saved in the config, and toast and dialog primitives
 (#9). The grid lays the enabled panels out where the config puts
-them, gaps kept (TESS-2), and flowed into fewer columns in narrow
-windows, as tiles with a title,
+them, gaps kept (TESS-2), and, in windows that show fewer columns,
+flowed or where each panel's `narrow` arrangement for that many puts
+them, which edit mode there changes (TESS-12), as tiles with a title,
 the plugin on hover, an options menu (Configure… and Disable panel),
 and a body for starting and failed panels, with Restart and Logs;
 config changes apply live (#10). A

@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -68,14 +70,17 @@ type Settings map[string]any
 // Panel places one plugin instance on the grid. X and Y are the zero-based
 // column and row of its top-left cell; W and H are its span in cells.
 type Panel struct {
-	ID       string   `yaml:"id"`
-	Plugin   string   `yaml:"plugin"`
-	Enabled  *bool    `yaml:"enabled,omitempty"`
-	X        int      `yaml:"x"`
-	Y        int      `yaml:"y"`
-	W        int      `yaml:"w"`
-	H        int      `yaml:"h"`
-	Settings Settings `yaml:"settings,omitempty"`
+	ID      string `yaml:"id"`
+	Plugin  string `yaml:"plugin"`
+	Enabled *bool  `yaml:"enabled,omitempty"`
+	X       int    `yaml:"x"`
+	Y       int    `yaml:"y"`
+	W       int    `yaml:"w"`
+	H       int    `yaml:"h"`
+	// Narrow places the panel in windows that show fewer of the grid's
+	// columns, by how many they show; see At.
+	Narrow   map[int]Spot `yaml:"narrow,omitempty"`
+	Settings Settings     `yaml:"settings,omitempty"`
 }
 
 // IsEnabled reports whether the panel is shown; panels are enabled unless
@@ -232,6 +237,12 @@ func withFields(panels []Panel, fields []panelFields) error {
 		if f.Plugin != nil {
 			p.Plugin = *f.Plugin
 		}
+		if f.Narrow != len(p.Narrow) {
+			return fmt.Errorf("panel %q: narrow could not be read as written", p.ID)
+		}
+		if len(p.Narrow) == 0 {
+			p.Narrow = nil // as Marshal leaves out narrow: {}
+		}
 	}
 	return nil
 }
@@ -302,6 +313,13 @@ func writeLayout(b *strings.Builder, g Grid, panels []Panel, indent string) erro
 			fmt.Fprintf(b, "%s    enabled: %t\n", indent, *p.Enabled)
 		}
 		fmt.Fprintf(b, "%s    x: %d\n%s    y: %d\n%s    w: %d\n%s    h: %d\n", indent, p.X, indent, p.Y, indent, p.W, indent, p.H)
+		if len(p.Narrow) > 0 {
+			fmt.Fprintf(b, "%s    narrow:\n", indent)
+			for _, n := range slices.Sorted(maps.Keys(p.Narrow)) {
+				s := p.Narrow[n]
+				fmt.Fprintf(b, "%s      %d: {x: %d, y: %d, w: %d, h: %d}\n", indent, n, s.X, s.Y, s.W, s.H)
+			}
+		}
 		if len(p.Settings) > 0 {
 			fmt.Fprintf(b, "%s    settings:\n", indent)
 			if err := writeMap(b, p.Settings, len(indent)+6, "settings"); err != nil {
