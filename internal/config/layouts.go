@@ -106,7 +106,7 @@ func CheckLayoutName(name string) error {
 
 // validateLayouts checks the layouts' names and the grid and panels of
 // each one not shown; Validate checks those of the one shown.
-func (c Config) validateLayouts() []error {
+func (c Config) validateLayouts(known func(layout string, p Panel) bool) []error {
 	if len(c.Layouts) == 0 {
 		if c.Layout != "" {
 			return []error{fmt.Errorf("layout %q: the file has no layouts", c.Layout)}
@@ -124,7 +124,7 @@ func (c Config) validateLayouts() []error {
 		}
 		seen[l.Name] = true
 		if l.Name != c.Layout {
-			for _, err := range validateGrid(l.Grid, l.Panels) {
+			for _, err := range validateGrid(l.Grid, l.Panels, func(p Panel) bool { return known(l.Name, p) }) {
 				errs = append(errs, fmt.Errorf("layout %q: %w", l.Name, err))
 			}
 		}
@@ -221,7 +221,6 @@ func (c *Config) RenameLayout(name string) error {
 		return fmt.Errorf("a layout is named %q already", name)
 	}
 	c.several()
-	c.Layouts = slices.Clone(c.Layouts)
 	c.Layouts[c.shown()].Name = name
 	c.Layout = name
 	c.single()
@@ -235,7 +234,7 @@ func (c *Config) DeleteLayout() error {
 		return errors.New("the only layout cannot be deleted")
 	}
 	i := c.shown()
-	c.Layouts = slices.Delete(slices.Clone(c.Layouts), i, i+1)
+	c.Layouts = slices.Delete(c.Layouts, i, i+1)
 	next := c.Layouts[max(i-1, 0)]
 	c.Grid, c.Panels, c.Layout = next.Grid, next.Panels, next.Name
 	c.Layouts[max(i-1, 0)] = Layout{Name: next.Name}

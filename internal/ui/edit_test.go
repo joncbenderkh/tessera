@@ -5,6 +5,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -81,7 +82,7 @@ func TestLanding(t *testing.T) {
 		{cell("a", 1, 5, 1, 1), cell("a", 1, 5, 1, 1), false},    // into a free column: stays
 		{cell("a", 0, 2, 1, 999), cell("a", 0, 2, 1, 999), true}, // past the last row: as dragged, refused
 	} {
-		if got, refused := landing(cfg, tc.to); got != tc.want || refused != tc.refused {
+		if got, refused := landing(cfg, Action{Kind: ActionPlace, Panel: tc.to.ID, Cell: tc.to}, 4); got != tc.want || refused != tc.refused {
 			t.Errorf("landing(%v) = %v, %t, want %v, %t", tc.to, got, refused, tc.want, tc.refused)
 		}
 	}
@@ -559,8 +560,8 @@ func TestEditKeysInTurn(t *testing.T) {
 	}
 }
 
-// With fewer columns than the config's, a drag arranges the panels for
-// that many: its action says how many.
+// With fewer columns than the config's, a drag or a key arranges the
+// panels for that many: its action says how many.
 func TestEditNarrowArranges(t *testing.T) {
 	var r input.Router
 	cfg := gridConfig([]config.Panel{panel("a", 0, 0, 1, 1), panel("b", 3, 0, 1, 1)})
@@ -584,6 +585,20 @@ func TestEditNarrowArranges(t *testing.T) {
 	want := []Action{{Kind: ActionPlace, Panel: "b", Cell: cell("b", 1, 1, 1, 1), Columns: 2}}
 	if got := layoutAt(drag(head, head.Add(image.Pt(0, step)))...); !slices.Equal(got, want) {
 		t.Errorf("actions %v, want %v", got, want)
+	}
+	// So do the arrow keys, which the preview makes in that arrangement:
+	// a is two columns wide there once Shift and Right make it wider.
+	layoutAt(click(g.placed["a"].Min.Add(image.Pt(60, 22)))...)
+	want = []Action{
+		{Kind: ActionStep, Panel: "a", Step: image.Pt(0, 1), Columns: 2},
+		{Kind: ActionResize, Panel: "a", Step: image.Pt(1, 0), Columns: 2},
+	}
+	got := layoutAt(
+		key.Event{Name: key.NameDownArrow, State: key.Press},
+		key.Event{Name: key.NameRightArrow, State: key.Press, Modifiers: key.ModShift},
+		key.Event{Name: key.NameRightArrow, State: key.Press, Modifiers: key.ModShift})
+	if !slices.Equal(got, want) {
+		t.Errorf("keys: %v, want %v: the second widening is past the 2 columns' edge", got, want)
 	}
 }
 
@@ -1414,5 +1429,37 @@ func TestForgetLayoutDrag(t *testing.T) {
 	g.ForgetLayout()
 	if got := frame(&r, g, cfg, live("a"), time.Now(), ev[2]); len(got) != 0 {
 		t.Errorf("released after ForgetLayout: %v", got)
+	}
+}
+
+// The drag preview shows where the host's change puts the tile, at
+// any width: for random drops on random layouts, landing is the cell
+// the committed config shows the panel in.
+func TestLandingMatchesCommit(t *testing.T) {
+	for seed := range uint64(200) {
+		r := rand.New(rand.NewPCG(seed, 14))
+		cfg := gridConfig(nil)
+		cfg.Grid.Columns = 2 + r.IntN(5)
+		for i := range 2 + r.IntN(6) {
+			id := fmt.Sprint("p", i)
+			if next, _, err := config.Edit(cfg, func(c *config.Config) error { return c.Add(id, "clock") }); err == nil {
+				cfg = next
+			}
+		}
+		for range 20 {
+			columns := cfg.Grid.Columns
+			a := Action{Kind: ActionPlace, Panel: fmt.Sprint("p", r.IntN(len(cfg.Panels)))}
+			if r.IntN(2) == 0 {
+				columns = 1 + r.IntN(cfg.Grid.Columns-1)
+				a.Columns = columns
+			}
+			a.Cell = Cell{ID: a.Panel, X: r.IntN(columns), Y: r.IntN(8), W: 1 + r.IntN(columns), H: 1 + r.IntN(3)}
+			got, refused := landing(cfg, a, columns)
+			commit, _, err := config.Edit(cfg, a.Change())
+			if refused != (err != nil) || !refused && got != cellOf(commit, a.Panel, columns) {
+				t.Fatalf("seed %d, %+v: landing %v, refused %t; commit %v, %v", seed, a, got, refused, cellOf(commit, a.Panel, columns), err)
+			}
+			cfg = commit
+		}
 	}
 }

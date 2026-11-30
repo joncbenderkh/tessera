@@ -30,13 +30,19 @@ const (
 // receive exactly; checking them against each plugin's config schema
 // needs its handshake.
 func (c Config) Validate() error {
+	return c.validate(func(string, Panel) bool { return false })
+}
+
+// validate is Validate, skipping the settings of the panels known
+// reports, by layout name and panel, as checked already.
+func (c Config) validate(known func(layout string, p Panel) bool) error {
 	var errs []error
 	if c.Version != SchemaVersion {
 		errs = append(errs, fmt.Errorf("version %d is not supported (want %d)", c.Version, SchemaVersion))
 	}
 	errs = append(errs, c.validateThemes()...)
-	errs = append(errs, c.validateLayouts()...)
-	for _, err := range validateGrid(c.Grid, c.Panels) {
+	errs = append(errs, c.validateLayouts(known)...)
+	for _, err := range validateGrid(c.Grid, c.Panels, func(p Panel) bool { return known(c.ShownLayout(), p) }) {
 		if len(c.Layouts) > 0 {
 			err = fmt.Errorf("layout %q: %w", c.Layout, err)
 		}
@@ -45,8 +51,9 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// validateGrid checks a layout's grid and its panels.
-func validateGrid(g Grid, panels []Panel) []error {
+// validateGrid checks a layout's grid and its panels, but not the
+// settings of those known reports as checked already.
+func validateGrid(g Grid, panels []Panel, known func(Panel) bool) []error {
 	var errs []error
 	c := Config{Grid: g, Panels: panels}
 	if c.Grid.Columns < 1 || c.Grid.Columns > maxColumns {
@@ -80,7 +87,9 @@ func validateGrid(g Grid, panels []Panel) []error {
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			}
 		}
-		if err := checkSettings(p.Settings, "settings"); err != nil {
+		if known(p) {
+			// Checked when they were read or last changed.
+		} else if err := checkSettings(p.Settings, "settings"); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 		if p.W < 1 || p.H < 1 {

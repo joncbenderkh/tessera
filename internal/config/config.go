@@ -13,7 +13,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -387,16 +386,16 @@ func Save(path string, c Config) error {
 // updated, and was left as it was.
 var ErrChanged = errors.New("the file changed while it was being updated")
 
-// Update reads the config at path, applies change to it, and saves it.
-// If change returns an error, Update returns it. If change leaves the
-// config as it was, the file is not rewritten, since a save drops its
-// comments. If the file's contents change meanwhile, Update leaves it
-// alone and returns ErrChanged, so an edit made in an editor is not
-// lost. A save or a replacement that keeps the contents is no change,
+// Update reads the config at path, applies change to it through Edit,
+// and saves it. If Edit refuses the change, Update returns why. If
+// change leaves the config as it was, the file is not rewritten, since
+// a save drops its comments. If the file's contents change meanwhile,
+// Update leaves it alone and returns ErrChanged, so an edit made in an
+// editor is not lost. A save or a replacement that keeps the contents is no change,
 // since the watcher reports none and the edit would be lost unsaved.
 // The check runs just before the final rename, which narrows the
 // window for losing such an edit but cannot close it.
-func Update(path string, change func(*Config) error) error {
+func Update(path string, change Change) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -405,16 +404,11 @@ func Update(path string, change func(*Config) error) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
-	if err := change(&c); err != nil {
+	next, changed, err := Edit(c, change)
+	if err != nil || !changed {
 		return err
 	}
-	if was, _ := Parse(data); reflect.DeepEqual(c, was) {
-		return nil
-	}
-	if err := c.Validate(); err != nil {
-		return err
-	}
-	updated, err := Marshal(c)
+	updated, err := Marshal(next)
 	if err != nil {
 		return err
 	}

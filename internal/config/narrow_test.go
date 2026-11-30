@@ -96,19 +96,25 @@ func TestInArrangementKeepsEveryPanelsSpot(t *testing.T) {
 	}
 }
 
-func TestInArrangementLeavesTheGivenConfigAlone(t *testing.T) {
+// Through Edit, a change to an arrangement leaves the config given as
+// it was.
+func TestInArrangementThroughEditLeavesTheGivenConfigAlone(t *testing.T) {
 	c := four(t)
 	if err := c.InArrangement(2, func(v *Config) error { return v.Place("c", 1, 0, 1, 1) }); err != nil {
 		t.Fatal(err)
 	}
-	before := c
-	before.Panels = clonePanels(c.Panels)
-	copied := c
-	if err := copied.InArrangement(2, func(v *Config) error { return v.Place("c", 0, 5, 1, 1) }); err != nil {
-		t.Fatal(err)
+	before := places(c.At(2))
+	next, changed, err := Edit(c, func(c *Config) error {
+		return c.InArrangement(2, func(v *Config) error { return v.Place("c", 0, 5, 1, 1) })
+	})
+	if err != nil || !changed {
+		t.Fatalf("changed %t, err %v", changed, err)
 	}
-	if places(c.At(2)) != places(before.At(2)) {
-		t.Errorf("a change to a copy moved the original's spots: %s, want %s", places(c.At(2)), places(before.At(2)))
+	if got := places(c.At(2)); got != before {
+		t.Errorf("the edit moved the original's spots: %s, want %s", got, before)
+	}
+	if got := places(next.At(2)); got == before {
+		t.Errorf("the edit moved nothing: %s", got)
 	}
 }
 
@@ -246,8 +252,8 @@ func TestSetEnabledLeavesPanelsWithoutASpotUnsaved(t *testing.T) {
 	}
 }
 
-// The Undo of Reset is refused where a spot it puts back overlaps
-// another's, as of a panel enabled since.
+// The Undo of Reset, through Edit, is refused where a spot it puts back
+// overlaps another's, as of a panel enabled since.
 func TestRestoreArrangementRefusesOverlaps(t *testing.T) {
 	c := four(t)
 	if err := arrange(&c, 2); err != nil {
@@ -266,14 +272,12 @@ func TestRestoreArrangementRefusesOverlaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := places(c.At(2))
-	if err := c.RestoreArrangement(2, spots); err == nil {
+	next, _, err := Edit(c, func(c *Config) error { return c.RestoreArrangement(2, spots) })
+	if err == nil {
 		t.Error("restored a and c onto one spot")
 	}
-	if got := places(c.At(2)); got != before || c.Arranged(2) {
-		t.Errorf("a refused restore left %s, arranged %t, want %s, flowed", got, c.Arranged(2), before)
-	}
-	if err := c.Validate(); err != nil {
-		t.Error(err)
+	if got := places(next.At(2)); got != before || next.Arranged(2) {
+		t.Errorf("a refused restore left %s, arranged %t, want %s, flowed", got, next.Arranged(2), before)
 	}
 }
 

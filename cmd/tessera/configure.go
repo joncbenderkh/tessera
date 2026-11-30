@@ -92,14 +92,14 @@ func (w *windowConfig) setSettings(t tried) error {
 	defer applyMu.Unlock()
 	w.takeReloadLocked()
 	// Checked again as the file is written, as it may change first.
-	c := layoutChange(func(c *config.Config) error {
+	c := config.Change(func(c *config.Config) error {
 		if changedIn(*c, t) {
 			return errChanged
 		}
 		return c.SetSettings(id, settings)
 	})
-	next, err := edited(w.cfg, c)
-	if err != nil {
+	next, changed, err := config.Edit(w.cfg, c)
+	if err != nil || !changed {
 		return err
 	}
 	for i, p := range w.cfg.Panels {

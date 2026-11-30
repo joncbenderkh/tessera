@@ -8,8 +8,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"gioui.org/text"
@@ -31,21 +31,10 @@ var saveMu sync.Mutex
 var applyMu sync.Mutex
 
 // update is config.Update, one at a time.
-func update(path string, change func(*config.Config) error) error {
+func update(path string, change config.Change) error {
 	saveMu.Lock()
 	defer saveMu.Unlock()
 	return config.Update(path, change)
-}
-
-// layoutChange is a change to the layout from edit mode.
-type layoutChange func(*config.Config) error
-
-// edited is cfg with change applied, leaving cfg as it was.
-func edited(cfg config.Config, change layoutChange) (config.Config, error) {
-	cfg.Panels = slices.Clone(cfg.Panels)
-	cfg.Layouts = slices.Clone(cfg.Layouts)
-	err := change(&cfg)
-	return cfg, err
 }
 
 // changeFor is the layout change that a, from the grid or the edit bar,
@@ -53,7 +42,7 @@ func edited(cfg config.Config, change layoutChange) (config.Config, error) {
 // shows, or to its panels, is refused if the file it is written to, or
 // a reload it is replayed on, shows another: a panel with the same id
 // there is another panel.
-func changeFor(a ui.Action, cfg config.Config) layoutChange {
+func changeFor(a ui.Action, cfg config.Config) config.Change {
 	change := changeIn(a, cfg)
 	switch a.Kind {
 	case ui.ActionShowLayout, ui.ActionDeleteLayout:
@@ -72,14 +61,10 @@ func changeFor(a ui.Action, cfg config.Config) layoutChange {
 }
 
 // changeIn is changeFor without the check of the layout shown.
-func changeIn(a ui.Action, cfg config.Config) layoutChange {
+func changeIn(a ui.Action, cfg config.Config) config.Change {
 	switch a.Kind {
-	case ui.ActionPlace:
-		return arranging(a, func(c *config.Config) error { return c.Place(a.Panel, a.Cell.X, a.Cell.Y, a.Cell.W, a.Cell.H) })
-	case ui.ActionStep:
-		return arranging(a, func(c *config.Config) error { return c.Step(a.Panel, a.Step.X, a.Step.Y) })
-	case ui.ActionResize:
-		return arranging(a, func(c *config.Config) error { return c.Resize(a.Panel, a.Step.X, a.Step.Y) })
+	case ui.ActionPlace, ui.ActionStep, ui.ActionResize:
+		return a.Change() // as the grid previews it
 	case ui.ActionUnarrange:
 		return func(c *config.Config) error {
 			c.Unarrange(a.Columns)
@@ -128,22 +113,6 @@ func changeIn(a ui.Action, cfg config.Config) layoutChange {
 	return nil
 }
 
-// arranging is change, a move or resize from a, made in the
-// arrangement for the columns a's window showed, if fewer than all. It
-// is refused if the grid has no more columns than that any longer: the
-// panels a window that wide shows are not those a saw.
-func arranging(a ui.Action, change layoutChange) layoutChange {
-	if a.Columns == 0 {
-		return change
-	}
-	return func(c *config.Config) error {
-		if a.Columns >= c.Grid.Columns {
-			return fmt.Errorf("the grid no longer has more than %d columns", a.Columns)
-		}
-		return c.InArrangement(a.Columns, change)
-	}
-}
-
 // layoutSaver writes layout changes to the config file in the
 // background, one at a time and in the order asked for, each through
 // Update, so edits made to the file meanwhile are kept and a file that
@@ -154,7 +123,7 @@ type layoutSaver struct {
 	path       string
 	done       chan error // a failed save's error
 	invalidate func()
-	write      func(path string, change layoutChange) error // config.Update if nil
+	write      func(path string, change config.Change) error // config.Update if nil
 
 	mu      sync.Mutex
 	queue   []numbered // not written yet, oldest first; the first is being written
@@ -171,10 +140,10 @@ type layoutSaver struct {
 
 type numbered struct {
 	n      int
-	change layoutChange
+	change config.Change
 }
 
-func (s *layoutSaver) save(change layoutChange) {
+func (s *layoutSaver) save(change config.Change) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -197,7 +166,7 @@ func (s *layoutSaver) run() {
 	defer s.running.Done()
 	write := s.write
 	if write == nil {
-		write = func(path string, change layoutChange) error { return config.Update(path, change) }
+		write = func(path string, change config.Change) error { return config.Update(path, change) }
 	}
 	s.mu.Lock()
 	for len(s.queue) > 0 {
@@ -247,10 +216,10 @@ func (s *layoutSaver) lastRead() int {
 
 // since is the changes asked for after change number n, oldest first,
 // which a config read with that number lacks.
-func (s *layoutSaver) since(n int) []layoutChange {
+func (s *layoutSaver) since(n int) []config.Change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var changes []layoutChange
+	var changes []config.Change
 	for _, c := range s.log {
 		if c.n > n {
 			changes = append(changes, c.change)
@@ -290,18 +259,12 @@ func (s *layoutSaver) replay(r reload) config.Config {
 	return withChanges(r.cfg, s.since(r.seen))
 }
 
-// sameGrid reports whether next has the layouts cfg has, and shows the
-// same one: a change to it changes nothing in the grid.
-func sameGrid(cfg, next config.Config) bool {
-	return reflect.DeepEqual(next.Panels, cfg.Panels) && next.Grid == cfg.Grid &&
-		next.Layout == cfg.Layout && reflect.DeepEqual(next.Layouts, cfg.Layouts)
-}
-
-// withChanges is cfg with the changes in turn, skipping those that no
-// longer apply, as to a panel removed from the file.
-func withChanges(cfg config.Config, changes []layoutChange) config.Config {
+// withChanges is cfg with the changes in turn, skipping those Edit
+// refuses: those that no longer apply, as to a panel removed from the
+// file, or would leave it invalid.
+func withChanges(cfg config.Config, changes []config.Change) config.Config {
 	for _, c := range changes {
-		if next, err := edited(cfg, c); err == nil {
+		if next, _, err := config.Edit(cfg, c); err == nil {
 			cfg = next
 		}
 	}
@@ -457,7 +420,9 @@ const contrastToast = "contrast"
 func (w *windowConfig) change(a ui.Action) bool {
 	changed, err := w.tryChange(a)
 	if err != nil {
-		w.toast.Show("Layout not changed: " + err.Error())
+		// The first problem: Validate lists them all, a line each.
+		first, _, _ := strings.Cut(err.Error(), "\n")
+		w.toast.Show("Layout not changed: " + first)
 	}
 	return changed
 }
@@ -473,12 +438,9 @@ func (w *windowConfig) tryChange(a ui.Action) (bool, error) {
 		a.Panel = w.cfg.NewID(a.Plugin) // after the reload, so it is free
 	}
 	c := changeFor(a, w.cfg)
-	next, err := edited(w.cfg, c)
-	if err != nil {
+	next, changed, err := config.Edit(w.cfg, c)
+	if err != nil || !changed {
 		return false, err
-	}
-	if sameGrid(w.cfg, next) {
-		return false, nil
 	}
 	w.before, w.cfg = w.cfg, next
 	if old, now := w.before.ShownLayout(), w.cfg.ShownLayout(); a.Kind == ui.ActionRenameLayout && old != now && w.renamed != nil {
