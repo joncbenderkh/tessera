@@ -218,11 +218,10 @@ func (s *layoutSaver) replay(r reload) config.Config {
 	return withChanges(r.cfg, s.since(r.seen))
 }
 
-// sameGrid reports whether next shows the panels as cfg does, before or
-// after compacting: a change to it changes nothing in the grid.
+// sameGrid reports whether next has the panels cfg has: a change to it
+// changes nothing in the grid.
 func sameGrid(cfg, next config.Config) bool {
-	shown, _ := edited(cfg, func(c *config.Config) error { config.Compact(c.Panels); return nil })
-	return reflect.DeepEqual(next.Panels, cfg.Panels) || reflect.DeepEqual(next.Panels, shown.Panels)
+	return reflect.DeepEqual(next.Panels, cfg.Panels)
 }
 
 // withChanges is cfg with the changes in turn, skipping those that no

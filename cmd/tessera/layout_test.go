@@ -33,8 +33,8 @@ func TestChangeForStepMovesPastTheNextPanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, b := cfg.Panels[0], cfg.Panels[1]; a.Y != 1 || b.Y != 0 {
-		t.Errorf("a at row %d, b at %d, want 1 and 0", a.Y, b.Y)
+	if a, b := cfg.Panels[0], cfg.Panels[1]; a.Y != 2 || b.Y != 1 {
+		t.Errorf("a at row %d, b at %d, want 2 and 1", a.Y, b.Y)
 	}
 }
 
@@ -316,14 +316,14 @@ func TestLayoutSaverReplay(t *testing.T) {
 
 func TestSameGrid(t *testing.T) {
 	cfg := layoutConfig()
-	cfg.Panels[1].Y = 5 // shown at row 1
-	shown := layoutConfig()
+	gap := layoutConfig()
+	gap.Panels[1].Y = 5
 	moved := layoutConfig()
 	moved.Panels[0].X = 1
 	for _, tc := range []struct {
 		next config.Config
 		want bool
-	}{{cfg, true}, {shown, true}, {moved, false}} {
+	}{{cfg, true}, {gap, false}, {moved, false}} {
 		if got := sameGrid(cfg, tc.next); got != tc.want {
 			t.Errorf("sameGrid(%v) = %t, want %t", tc.next.Panels, got, tc.want)
 		}

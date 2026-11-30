@@ -46,29 +46,40 @@ const (
 	editMove          // in edit mode, and the panel can move
 )
 
-// dragKind is what dragging a tile does.
+// dragKind is what dragging a tile does: move the panel, by the head,
+// or resize it, by the edges it holds.
 type dragKind int
 
 const (
-	dragNone   dragKind = iota
-	dragMove            // the head, to move the panel
-	dragResize          // the corner handle, to resize it
+	dragNone   dragKind = 0
+	dragMove   dragKind = 1 << (iota - 1) // the head, to move the panel
+	edgeLeft                              // the left edge, to resize it
+	edgeTop                               // the top edge
+	edgeRight                             // the right edge
+	edgeBottom                            // the bottom edge
 )
+
+// handles are the tile's resize handles: its four edges, then its four
+// corners.
+var handles = [...]dragKind{
+	edgeLeft, edgeTop, edgeRight, edgeBottom,
+	edgeLeft | edgeTop, edgeRight | edgeTop, edgeLeft | edgeBottom, edgeRight | edgeBottom,
+}
 
 // tile is one panel's frame: its head, with the title, the plugin on
 // hover, and the options menu, and a body for its state: a live panel's
 // view, or why it has none. In edit mode, the head has a grip and moves
-// the panel, and a handle in the corner resizes it.
+// the panel, and each edge and corner resizes it.
 type tile struct {
-	move    gesture.Drag // the head, in edit mode
-	resize  gesture.Drag // the corner handle
-	grip    bool         // its address tags the head for the keyboard in edit mode
-	drag    dragKind     // the drag under way
-	dragAt  f32.Point    // where it started, in the dragged area
-	dragBy  f32.Point    // how far it has gone, or went if dropped
-	dropped dragKind     // the drag that ended this frame
-	keys    []Action     // the arrow keys pressed this frame, in turn, as Steps and Resizes
-	covered bool         // a menu over the grid takes the arrow keys
+	move    gesture.Drag               // the head, in edit mode
+	resize  [len(handles)]gesture.Drag // the edges and corners, as handles has them
+	grip    bool                       // its address tags the head for the keyboard in edit mode
+	drag    dragKind                   // the drag under way
+	dragAt  f32.Point                  // where it started, in the dragged area
+	dragBy  f32.Point                  // how far it has gone, or went if dropped
+	dropped dragKind                   // the drag that ended this frame
+	keys    []Action                   // the arrow keys pressed this frame, in turn, as Steps and Resizes
+	covered bool                       // a menu over the grid takes the arrow keys
 
 	content  viewState
 	launch   *tesserav1.DescribeResponse // the launch content is for: each answers Describe anew
@@ -238,7 +249,7 @@ func (t *tile) Layout(gtx layout.Context, th *theme.Theme, s pluginhost.PanelSta
 	}
 	st.Pop()
 	if edit == editMove {
-		t.resizeHandle(gtx, th)
+		t.resizeHandles(gtx, th)
 	}
 	return actions, events
 }
@@ -250,13 +261,18 @@ func (t *tile) updateEdit(gtx layout.Context, edit editMode) {
 	// opened during it, ends too.
 	if edit != editMove || !gtx.Enabled() {
 		t.drag = dragNone
-		t.move, t.resize = gesture.Drag{}, gesture.Drag{}
+		t.move, t.resize = gesture.Drag{}, [len(handles)]gesture.Drag{}
 		return
 	}
-	for _, d := range []struct {
+	type drag struct {
 		gesture *gesture.Drag
 		kind    dragKind
-	}{{&t.move, dragMove}, {&t.resize, dragResize}} {
+	}
+	drags := []drag{{&t.move, dragMove}}
+	for i, k := range handles {
+		drags = append(drags, drag{&t.resize[i], k})
+	}
+	for _, d := range drags {
 		for {
 			e, ok := d.gesture.Update(gtx.Metric, gtx.Source, gesture.Both)
 			if !ok {
@@ -315,29 +331,75 @@ func (t *tile) updateEdit(gtx layout.Context, edit editMode) {
 	}
 }
 
-// resizeHandle draws the corner handle that resizes the panel, two short
-// diagonal strokes, and takes its drags. It fills the corner the body's
-// padding leaves, so it covers none of the body.
-func (t *tile) resizeHandle(gtx layout.Context, th *theme.Theme) {
-	side := gtx.Dp(theme.Space16)
-	at := gtx.Constraints.Max.Sub(image.Pt(side, side))
-	defer op.Offset(at).Push(gtx.Ops).Pop()
-	area := clip.Rect{Max: image.Pt(side, side)}.Push(gtx.Ops)
-	pointer.CursorNorthWestSouthEastResize.Add(gtx.Ops)
-	t.resize.Add(gtx.Ops)
-	area.Pop()
+// resizeHandles takes the drags of the edges and corners that resize
+// the panel, and draws two short diagonal strokes in the bottom right
+// corner, where the body's padding leaves room, to show they do, and an
+// accent line along the edges a resize under way moves.
+func (t *tile) resizeHandles(gtx layout.Context, th *theme.Theme) {
+	size := gtx.Constraints.Max
+	// The top edge is thinner, so it stays clear of the head's menu
+	// button, which is at least 4 dp from the top.
+	edge, top, corner := gtx.Dp(6), gtx.Dp(4), gtx.Dp(theme.Space16)
+	areas := [len(handles)]image.Rectangle{
+		image.Rect(0, corner, edge, size.Y-corner),
+		image.Rect(corner, 0, size.X-corner, top),
+		image.Rect(size.X-edge, corner, size.X, size.Y-corner),
+		image.Rect(corner, size.Y-edge, size.X-corner, size.Y),
+		image.Rect(0, 0, corner, corner),
+		image.Rect(size.X-corner, 0, size.X, corner),
+		image.Rect(0, size.Y-corner, corner, size.Y),
+		image.Rect(size.X-corner, size.Y-corner, size.X, size.Y),
+	}
+	for i, k := range handles {
+		area := clip.Rect(areas[i]).Push(gtx.Ops)
+		resizeCursor(k).Add(gtx.Ops)
+		t.resize[i].Add(gtx.Ops)
+		area.Pop()
+	}
+	resizing := t.drag != dragNone && t.drag != dragMove
 	c := th.Muted
-	if t.drag == dragResize {
+	if resizing {
 		c = th.Accent
 	}
 	var p clip.Path
 	p.Begin(gtx.Ops)
-	end := float32(side - gtx.Dp(5))
+	at := size.Sub(image.Pt(corner, corner))
+	end := float32(corner - gtx.Dp(5))
 	for _, from := range []float32{float32(gtx.Dp(5)), end - float32(gtx.Dp(5))} {
-		p.MoveTo(f32.Pt(end, from))
-		p.LineTo(f32.Pt(from, end))
+		p.MoveTo(f32.Pt(float32(at.X)+end, float32(at.Y)+from))
+		p.LineTo(f32.Pt(float32(at.X)+from, float32(at.Y)+end))
 	}
 	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: float32(gtx.Dp(1.5))}.Op())
+	if !resizing {
+		return
+	}
+	w := gtx.Dp(2)
+	for _, e := range []struct {
+		kind dragKind
+		r    image.Rectangle
+	}{
+		{edgeLeft, image.Rect(0, 0, w, size.Y)},
+		{edgeTop, image.Rect(0, 0, size.X, w)},
+		{edgeRight, image.Rect(size.X-w, 0, size.X, size.Y)},
+		{edgeBottom, image.Rect(0, size.Y-w, size.X, size.Y)},
+	} {
+		if t.drag&e.kind != 0 {
+			fillRect(gtx, e.r, th.Accent)
+		}
+	}
+}
+
+// resizeCursor is the pointer over the handle that resizes by edges k.
+func resizeCursor(k dragKind) pointer.Cursor {
+	switch k {
+	case edgeLeft, edgeRight:
+		return pointer.CursorEastWestResize
+	case edgeTop, edgeBottom:
+		return pointer.CursorNorthSouthResize
+	case edgeLeft | edgeTop, edgeRight | edgeBottom:
+		return pointer.CursorNorthWestSouthEastResize
+	}
+	return pointer.CursorNorthEastSouthWestResize
 }
 
 // dashGaps paints c over every other stretch of the straight edges of

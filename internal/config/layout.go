@@ -14,90 +14,56 @@ import (
 // not have, or does not show, as when the file changed meanwhile.
 var ErrNoPanel = errors.New("no such panel")
 
-// Compact moves each enabled panel up into the rows left free above it,
-// by disabled panels, removed ones, or rows left empty, in the order of
-// its row and then its column, so it never passes a panel above it. Its
-// column stays. This is the grid the window shows when it has all the
-// columns; see docs/config.md.
-func Compact(panels []Panel) {
-	order := enabled(panels)
-	slices.SortStableFunc(order, func(i, j int) int { return byPlace(panels[i], panels[j]) })
-	rise(panels, order)
-}
-
 func byPlace(a, b Panel) int {
 	return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X))
 }
 
-// enabled is the indices of the enabled panels.
-func enabled(panels []Panel) []int {
-	var order []int
-	for i, p := range panels {
-		if p.IsEnabled() {
-			order = append(order, i)
-		}
-	}
-	return order
+func (p Panel) overlaps(q Panel) bool {
+	return p.X < q.X+q.W && q.X < p.X+p.W && p.Y < q.Y+q.H && q.Y < p.Y+p.H
 }
 
-// rise places the panels at order, in turn, each just below the ones
-// placed before it in its columns.
-func rise(panels []Panel, order []int) {
-	for n, i := range order {
-		p := &panels[i]
-		p.Y = 0
-		for _, j := range order[:n] {
-			q := panels[j]
-			if p.X < q.X+q.W && q.X < p.X+p.W {
-				p.Y = max(p.Y, q.Y+q.H)
-			}
+// pushDown moves the enabled panels in the way of panels[i] down, each
+// just below the panel it would overlap, in the order of their rows and
+// then columns, so a panel pushed into another pushes that one down in
+// turn. Nothing moves up, and nothing else moves: the grid keeps its
+// gaps.
+func pushDown(panels []Panel, i int) {
+	var order []int
+	for j, p := range panels {
+		if j != i && p.IsEnabled() {
+			order = append(order, j)
 		}
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return byPlace(panels[a], panels[b]) })
+	placed := []int{i}
+	for _, j := range order {
+		p := &panels[j]
+		for {
+			k := slices.IndexFunc(placed, func(k int) bool { return p.overlaps(panels[k]) })
+			if k < 0 {
+				break
+			}
+			q := panels[placed[k]]
+			p.Y = q.Y + q.H
+		}
+		placed = append(placed, j)
 	}
 }
 
 // Place moves the enabled panel id to column x and row y, with w and h
-// as its size, on the compacted grid, clamped to the grid's columns. The
-// panels in its way go below it, except that a panel moved down goes
-// below the ones that start on the row it moves to, so that moving down
-// onto a panel trades places with it. A panel moved up onto any row of
-// a taller one goes above it. The grid is then compacted again.
+// as its size, clamped to the grid's columns. The panels in its way move
+// down, as pushDown has them; the rest stay where they are.
 func (c *Config) Place(id string, x, y, w, h int) error {
 	i := slices.IndexFunc(c.Panels, func(p Panel) bool { return p.ID == id && p.IsEnabled() })
 	if i < 0 {
 		return fmt.Errorf("%w: %q", ErrNoPanel, id)
 	}
-	Compact(c.Panels)
 	p := &c.Panels[i]
-	down, up := y > p.Y, y < p.Y
 	p.W = min(max(w, 1), c.Grid.Columns)
 	p.X = min(max(x, 0), c.Grid.Columns-p.W)
 	p.H = min(max(h, 1), maxRows)
-	y = max(y, 0)
-	for up {
-		// Up to the top of a panel in its columns that spans row y.
-		top := slices.IndexFunc(c.Panels, func(q Panel) bool {
-			return q.IsEnabled() && q.ID != id && q.Y < y && y < q.Y+q.H && p.X < q.X+q.W && q.X < p.X+p.W
-		})
-		if top < 0 {
-			break
-		}
-		y = c.Panels[top].Y
-	}
-	var order []int
-	for _, j := range enabled(c.Panels) {
-		if j != i {
-			order = append(order, j)
-		}
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return byPlace(c.Panels[a], c.Panels[b]) })
-	at, _ := slices.BinarySearchFunc(order, y, func(j, y int) int {
-		switch q := c.Panels[j]; {
-		case q.Y < y, down && q.Y == y:
-			return -1
-		}
-		return 1
-	})
-	rise(c.Panels, slices.Insert(order, at, i))
+	p.Y = max(y, 0)
+	pushDown(c.Panels, i)
 	return c.fits()
 }
 
@@ -111,10 +77,9 @@ func (c *Config) fits() error {
 	return nil
 }
 
-// SetEnabled shows or hides panel id. A panel shown again goes back to
-// its place: ahead of the panels at or after its row and column in the
-// file, which move below it if they are in its way. The grid is not
-// compacted first, so rows the file leaves free keep the panels' order.
+// SetEnabled shows or hides panel id. A panel hidden leaves its cells
+// free; shown again, it goes back to its own row and column, and the
+// panels now in its way move down, as Place has them.
 func (c *Config) SetEnabled(id string, on bool) error {
 	i := slices.IndexFunc(c.Panels, func(p Panel) bool { return p.ID == id })
 	if i < 0 {
@@ -129,20 +94,7 @@ func (c *Config) SetEnabled(id string, on bool) error {
 		return nil
 	}
 	p.Enabled = nil
-	var order []int
-	for _, j := range enabled(c.Panels) {
-		if j != i {
-			order = append(order, j)
-		}
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return byPlace(c.Panels[a], c.Panels[b]) })
-	at, _ := slices.BinarySearchFunc(order, i, func(j, i int) int {
-		if byPlace(c.Panels[j], c.Panels[i]) < 0 {
-			return -1
-		}
-		return 1
-	})
-	rise(c.Panels, slices.Insert(order, at, i))
+	pushDown(c.Panels, i)
 	return c.fits()
 }
 
@@ -160,66 +112,82 @@ func (c *Config) NewID(plugin string) string {
 }
 
 // Add adds a one-cell panel id of plugin in the first cell, in reading
-// order, that the compacted grid leaves free.
+// order, that the enabled panels leave free.
 func (c *Config) Add(id, plugin string) error {
 	if slices.ContainsFunc(c.Panels, func(p Panel) bool { return p.ID == id }) {
 		return fmt.Errorf("panel %q exists already", id)
 	}
-	Compact(c.Panels)
-	taken := func(x, y int) bool {
-		return slices.ContainsFunc(c.Panels, func(p Panel) bool {
-			return p.IsEnabled() && p.X <= x && x < p.X+p.W && p.Y <= y && y < p.Y+p.H
-		})
-	}
 	p := Panel{ID: id, Plugin: plugin, W: 1, H: 1}
-	for !(p.X < c.Grid.Columns && !taken(p.X, p.Y)) {
+	taken := func(p Panel) bool {
+		return slices.ContainsFunc(c.Panels, func(q Panel) bool { return q.IsEnabled() && p.overlaps(q) })
+	}
+	for taken(p) {
 		p.X++
 		if p.X >= c.Grid.Columns {
 			p.X, p.Y = 0, p.Y+1
 		}
 	}
 	c.Panels = append(c.Panels, p)
-	Compact(c.Panels)
 	return c.fits()
 }
 
-// Step moves the enabled panel id one column left or right by dx, and
-// past the next panel above or below it in its columns by the sign of
-// dy, as the arrow keys do. A panel with none in the way stays.
+// Step moves the enabled panel id one cell, left or right by dx and up
+// or down by dy, as the arrow keys do. A move up or down onto other
+// panels jumps past them, and only them: down, to just below them, with
+// any panels there moving down; up, to just above them if those cells
+// are free, or else onto their top row, with them moving down. A move
+// sideways onto other panels moves them down, as Place does. A panel at
+// the grid's edge stays.
 func (c *Config) Step(id string, dx, dy int) error {
 	i := slices.IndexFunc(c.Panels, func(p Panel) bool { return p.ID == id && p.IsEnabled() })
 	if i < 0 {
 		return fmt.Errorf("%w: %q", ErrNoPanel, id)
 	}
-	Compact(c.Panels)
 	p := c.Panels[i]
-	y, found := p.Y, false
-	for j, q := range c.Panels {
-		if j == i || !q.IsEnabled() || q.X >= p.X+p.W || p.X >= q.X+q.W {
-			continue
-		}
-		switch {
-		case dy < 0 && q.Y < p.Y && (!found || q.Y > y),
-			dy > 0 && q.Y > p.Y && (!found || q.Y < y):
-			y, found = q.Y, true
-		}
-	}
-	if dy != 0 && !found {
+	to := p
+	to.X = min(max(p.X+dx, 0), c.Grid.Columns-p.W)
+	to.Y = max(p.Y+dy, 0)
+	if to.X == p.X && to.Y == p.Y {
 		return nil
 	}
-	return c.Place(id, p.X+dx, y, p.W, p.H)
+	if dy != 0 {
+		var in []Panel // the panels in the way
+		for j, q := range c.Panels {
+			if j != i && q.IsEnabled() && to.overlaps(q) {
+				in = append(in, q)
+			}
+		}
+		if len(in) > 0 {
+			top, bottom := in[0].Y, in[0].Y+in[0].H
+			for _, q := range in {
+				top, bottom = min(top, q.Y), max(bottom, q.Y+q.H)
+			}
+			above := to
+			above.Y = top - p.H
+			switch {
+			case dy > 0:
+				to.Y = bottom
+			case above.Y >= 0 && !slices.ContainsFunc(c.Panels, func(q Panel) bool {
+				return q.ID != id && q.IsEnabled() && above.overlaps(q)
+			}):
+				to.Y = above.Y
+			default:
+				to.Y = top
+			}
+		}
+	}
+	return c.Place(id, to.X, to.Y, to.W, to.H)
 }
 
 // Resize makes the enabled panel id dw columns wider and dh rows taller,
 // or narrower and shorter for negative ones, as Shift and the arrow keys
-// do. Its column stays, so it widens only up to the grid's last column,
-// and it goes below a panel above it in a column it widens into.
+// do. Its column and row stay, so it widens only up to the grid's last
+// column; the panels in its way move down.
 func (c *Config) Resize(id string, dw, dh int) error {
 	i := slices.IndexFunc(c.Panels, func(p Panel) bool { return p.ID == id && p.IsEnabled() })
 	if i < 0 {
 		return fmt.Errorf("%w: %q", ErrNoPanel, id)
 	}
-	Compact(c.Panels)
 	p := c.Panels[i]
 	return c.Place(id, p.X, p.Y, min(max(p.W+dw, 1), c.Grid.Columns-p.X), p.H+dh)
 }

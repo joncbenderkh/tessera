@@ -77,8 +77,8 @@ func TestLanding(t *testing.T) {
 		to, want Cell
 		refused  bool
 	}{
-		{cell("a", 0, 2, 1, 1), cell("a", 0, 3, 1, 1), false},    // onto b: below it
-		{cell("a", 1, 5, 1, 1), cell("a", 1, 0, 1, 1), false},    // into a free column: rises
+		{cell("a", 0, 2, 1, 1), cell("a", 0, 2, 1, 1), false},    // onto b: b moves down
+		{cell("a", 1, 5, 1, 1), cell("a", 1, 5, 1, 1), false},    // into a free column: stays
 		{cell("a", 0, 2, 1, 999), cell("a", 0, 2, 1, 999), true}, // past the last row: as dragged, refused
 	} {
 		if got, refused := landing(cfg, tc.to); got != tc.want || refused != tc.refused {
@@ -167,6 +167,47 @@ func TestEditDragResizes(t *testing.T) {
 	want := []Action{{Kind: ActionPlace, Panel: "a", Cell: cell("a", 0, 0, 2, 2)}}
 	if !slices.Equal(actions, want) {
 		t.Errorf("actions %v, want %v", actions, want)
+	}
+}
+
+func TestEditDragResizesByEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   func(r image.Rectangle) image.Point
+		by   image.Point
+		want Cell
+	}{
+		{"left", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+3, r.Min.Y+250) }, image.Pt(-349, 0), cell("a", 0, 1, 3, 2)},
+		{"top", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+300, r.Min.Y+3) }, image.Pt(0, -204), cell("a", 1, 0, 2, 3)},
+		{"right", func(r image.Rectangle) image.Point { return image.Pt(r.Max.X-3, r.Min.Y+250) }, image.Pt(349, 0), cell("a", 1, 1, 3, 2)},
+		{"bottom", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+300, r.Max.Y-3) }, image.Pt(0, 204), cell("a", 1, 1, 2, 3)},
+		{"top left", func(r image.Rectangle) image.Point { return r.Min.Add(image.Pt(9, 9)) }, image.Pt(-349, -204), cell("a", 0, 0, 3, 3)},
+		{"top right", func(r image.Rectangle) image.Point { return image.Pt(r.Max.X-9, r.Min.Y+9) }, image.Pt(349, -204), cell("a", 1, 0, 3, 3)},
+		{"bottom left", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+9, r.Max.Y-9) }, image.Pt(-349, 204), cell("a", 0, 1, 3, 3)},
+		{"left edge in shrinks", func(r image.Rectangle) image.Point { return image.Pt(r.Min.X+3, r.Min.Y+250) }, image.Pt(349, 0), cell("a", 2, 1, 1, 2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r input.Router
+			cfg := gridConfig([]config.Panel{panel("a", 1, 1, 2, 2)})
+			g := editGrid(&r, cfg)
+			from := tc.at(g.placed["a"])
+			actions := frame(&r, g, cfg, live("a"), time.Now(), drag(from, from.Add(tc.by))...)
+			want := []Action{{Kind: ActionPlace, Panel: "a", Cell: tc.want}}
+			if !slices.Equal(actions, want) {
+				t.Errorf("actions %v, want %v", actions, want)
+			}
+		})
+	}
+}
+
+func TestDragTargetEdgesKeepTheLeastSize(t *testing.T) {
+	c := cell("a", 1, 1, 2, 2)
+	step := image.Pt(100, 100)
+	if got, want := dragTarget(c, edgeLeft|edgeTop, f32.Pt(500, 500), step, 4, image.Pt(2, 1)), cell("a", 1, 2, 2, 1); got != want {
+		t.Errorf("top left dragged in = %v, want %v", got, want)
+	}
+	if got, want := dragTarget(c, edgeLeft|edgeTop, f32.Pt(-500, -500), step, 4, image.Pt(1, 1)), cell("a", 0, 0, 3, 3); got != want {
+		t.Errorf("top left dragged out = %v, want %v", got, want)
 	}
 }
 

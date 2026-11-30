@@ -21,7 +21,7 @@ import (
 // Hints the edit bar gives: while panels can move, while the window is
 // too narrow for that, and for a layout wider than any window shows.
 const (
-	HintMove   = "Drag a panel by its head to move it in view, or by its corner to resize it. Arrow keys move the focused panel any distance; with Shift they resize it."
+	HintMove   = "Drag a panel by its head to move it in view, or by any edge or corner to resize it; it snaps to the grid. Arrow keys move the focused panel a cell, or past the panel in its way; with Shift they resize it."
 	HintNarrow = "Widen the window to move and resize panels: it shows fewer columns than the layout has."
 	HintWide   = "Panels cannot be moved or resized here: the layout has more columns than any window shows. Lower grid.columns in the config file to edit it here."
 )

@@ -49,14 +49,6 @@ func places(c Config) string {
 	return strings.Join(out, ", ")
 }
 
-func TestCompactRaisesIntoFreeRows(t *testing.T) {
-	c := grid(t, "a 0 3 1 1", "off - 0 0 2 2", "b 1 5 1 2", "c 0 9 2 1")
-	Compact(c.Panels)
-	if got, want := places(c), "a 0 0 1 1, off - 0 0 2 2, b 1 0 1 2, c 0 2 2 1"; got != want {
-		t.Errorf("Compact = %s, want %s", got, want)
-	}
-}
-
 func TestPlace(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -65,16 +57,16 @@ func TestPlace(t *testing.T) {
 		x, y, w, h int
 		want       string
 	}{
-		{"up trades places", []string{"a 0 0 1 1", "b 0 1 1 1"}, "b", 0, 0, 1, 1, "a 0 1 1 1, b 0 0 1 1"},
-		{"down trades places", []string{"a 0 0 1 1", "b 0 1 1 1"}, "a", 0, 1, 1, 1, "a 0 1 1 1, b 0 0 1 1"},
-		{"down past a tall panel", []string{"a 0 0 1 1", "b 0 1 1 3", "c 0 4 1 1"}, "a", 0, 2, 1, 1, "a 0 3 1 1, b 0 0 1 3, c 0 4 1 1"},
+		{"up pushes down", []string{"a 0 0 1 1", "b 0 1 1 1"}, "b", 0, 0, 1, 1, "a 0 1 1 1, b 0 0 1 1"},
+		{"down pushes down", []string{"a 0 0 1 1", "b 0 1 1 1"}, "a", 0, 1, 1, 1, "a 0 1 1 1, b 0 2 1 1"},
+		{"pushed panels push in turn", []string{"a 0 0 1 1", "b 0 1 1 1", "c 0 2 1 1"}, "a", 0, 0, 1, 2, "a 0 0 1 2, b 0 2 1 1, c 0 3 1 1"},
 		{"across pushes down", []string{"a 0 0 1 1", "b 1 0 1 1"}, "a", 1, 0, 1, 1, "a 1 0 1 1, b 1 1 1 1"},
 		{"into a free column", []string{"a 0 0 1 1", "b 0 1 1 1"}, "b", 1, 0, 1, 1, "a 0 0 1 1, b 1 0 1 1"},
-		{"below everything rises", []string{"a 0 0 1 1"}, "a", 0, 7, 1, 1, "a 0 0 1 1"},
+		{"gaps stay", []string{"a 0 0 1 1"}, "a", 0, 7, 1, 1, "a 0 7 1 1"},
+		{"the rest stay", []string{"a 0 0 1 1", "b 1 4 1 1"}, "a", 0, 0, 1, 2, "a 0 0 1 2, b 1 4 1 1"},
 		{"wider pushes down", []string{"a 0 0 1 1", "b 1 0 1 1"}, "a", 0, 0, 2, 1, "a 0 0 2 1, b 1 1 1 1"},
+		{"up and left", []string{"t 0 0 1 1", "a 1 1 1 1"}, "a", 0, 0, 2, 2, "t 0 2 1 1, a 0 0 2 2"},
 		{"clamped to the grid", []string{"a 0 0 1 1"}, "a", 5, 0, 9, 0, "a 0 0 2 1"},
-		{"compacts the rest", []string{"a 0 0 1 1", "b 1 4 1 1"}, "a", 0, 0, 1, 2, "a 0 0 1 2, b 1 0 1 1"},
-		{"up onto a tall panel's lower rows", []string{"t 0 0 1 3", "a 0 3 1 1"}, "a", 0, 2, 1, 1, "t 0 1 1 3, a 0 0 1 1"},
 		{"disabled stay", []string{"off - 0 0 2 2", "a 0 2 1 1"}, "a", 1, 0, 1, 1, "off - 0 0 2 2, a 1 0 1 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -115,14 +107,19 @@ func TestStep(t *testing.T) {
 		dx, dy int
 		want   string
 	}{
-		{"down", []string{"a 0 0 1 1", "b 0 1 1 2", "c 0 3 1 1"}, 0, 1, "a 0 2 1 1, b 0 0 1 2, c 0 3 1 1"},
-		{"up", []string{"b 0 0 1 2", "a 0 2 1 1"}, 0, -1, "b 0 1 1 2, a 0 0 1 1"},
-		{"down at the bottom stays", []string{"a 0 0 1 1"}, 0, 1, "a 0 0 1 1"},
+		{"down", []string{"a 0 0 1 1"}, 0, 1, "a 0 1 1 1"},
+		{"down past a panel", []string{"a 0 0 1 1", "b 0 1 1 2", "c 0 3 1 1"}, 0, 1, "a 0 3 1 1, b 0 1 1 2, c 0 4 1 1"},
+		{"up", []string{"a 0 2 1 1"}, 0, -1, "a 0 1 1 1"},
+		{"up past a panel", []string{"b 0 1 1 2", "a 0 3 1 1"}, 0, -1, "b 0 1 1 2, a 0 0 1 1"},
+		{"up onto a panel with no room above", []string{"b 0 0 1 2", "a 0 2 1 1"}, 0, -1, "b 0 1 1 2, a 0 0 1 1"},
+		{"up onto a panel with a panel above it", []string{"c 0 0 1 1", "b 0 1 1 1", "a 0 2 1 1"}, 0, -1, "c 0 0 1 1, b 0 2 1 1, a 0 1 1 1"},
+		{"up onto a panel with a panel just above it", []string{"c 0 1 1 1", "b 0 2 1 1", "a 0 3 1 1"}, 0, -1, "c 0 1 1 1, b 0 3 1 1, a 0 2 1 1"},
+		{"down past one panel only", []string{"a 0 0 1 2", "b 0 2 1 1", "c 0 3 1 1"}, 0, 1, "a 0 3 1 2, b 0 2 1 1, c 0 5 1 1"},
 		{"up at the top stays", []string{"a 0 0 1 1", "b 1 0 1 1"}, 0, -1, "a 0 0 1 1, b 1 0 1 1"},
 		{"right", []string{"a 0 0 1 1"}, 1, 0, "a 1 0 1 1"},
+		{"right pushes down", []string{"a 0 0 1 1", "b 1 0 1 1"}, 1, 0, "a 1 0 1 1, b 1 1 1 1"},
 		{"left at the edge stays", []string{"a 0 0 1 1"}, -1, 0, "a 0 0 1 1"},
-		{"right goes below a tall panel above it", []string{"b 0 0 1 1", "a 0 1 1 1", "t 1 0 1 3"}, 1, 0, "b 0 0 1 1, a 1 3 1 1, t 1 0 1 3"},
-		{"only its columns count", []string{"a 0 0 1 1", "b 1 0 1 1"}, 0, 1, "a 0 0 1 1, b 1 0 1 1"},
+		{"only its columns count", []string{"a 0 0 1 1", "b 1 1 1 1"}, 0, 1, "a 0 1 1 1, b 1 1 1 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := grid(t, tc.panels...)
@@ -145,10 +142,10 @@ func TestResize(t *testing.T) {
 	}{
 		{"wider pushes down", []string{"a 0 0 1 1", "b 1 0 1 1"}, 1, 0, "a 0 0 2 1, b 1 1 1 1"},
 		{"taller", []string{"a 0 0 1 1", "b 0 1 1 1"}, 0, 1, "a 0 0 1 2, b 0 2 1 1"},
-		{"wider goes below a tall panel above it", []string{"b 0 0 1 1", "a 0 1 1 1", "t 1 0 1 3"}, 1, 0, "b 0 0 1 1, a 0 3 2 1, t 1 0 1 3"},
+		{"wider pushes a tall panel down", []string{"b 0 0 1 1", "a 0 1 1 1", "t 1 0 1 3"}, 1, 0, "b 0 0 1 1, a 0 1 2 1, t 1 2 1 3"},
 		{"no wider than the grid's edge", []string{"a 1 0 1 1"}, 1, 0, "a 1 0 1 1"},
 		{"no smaller than a cell", []string{"a 0 0 1 1"}, -1, -1, "a 0 0 1 1"},
-		{"from where it is now", []string{"a 0 3 1 1"}, 1, 0, "a 0 0 2 1"},
+		{"where it is", []string{"a 0 3 1 1"}, 1, 0, "a 0 3 2 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := grid(t, tc.panels...)
@@ -174,8 +171,6 @@ func TestSetEnabled(t *testing.T) {
 	if got, want := places(c), "a - 0 0 1 1, b 0 1 1 1"; got != want {
 		t.Errorf("disabled: %s, want %s", got, want)
 	}
-	// b rose meanwhile, as the window shows it; a goes back above it.
-	Compact(c.Panels)
 	if err := c.SetEnabled("a", true); err != nil {
 		t.Fatal(err)
 	}
@@ -185,22 +180,37 @@ func TestSetEnabled(t *testing.T) {
 	if c.Panels[0].Enabled != nil {
 		t.Errorf("enabled: %v, want the field dropped", *c.Panels[0].Enabled)
 	}
-	if err := c.Validate(); err != nil {
-		t.Error(err)
-	}
-	// Before a panel listed ahead of it that rose into its row too.
-	c = grid(t, "b 0 1 1 1", "a 0 0 1 1")
+	// Back to its cells, with the panel moved into them pushed down.
 	if err := c.SetEnabled("a", false); err != nil {
 		t.Fatal(err)
 	}
-	Compact(c.Panels)
+	if err := c.Place("b", 0, 0, 1, 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.SetEnabled("a", true); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := places(c), "b 0 1 1 1, a 0 0 1 1"; got != want {
-		t.Errorf("enabled after b: %s, want %s", got, want)
+	if got, want := places(c), "a 0 0 1 1, b 0 1 1 1"; got != want {
+		t.Errorf("enabled onto b: %s, want %s", got, want)
 	}
-	// Between the panels around it in a file that leaves rows free.
+	if err := c.Validate(); err != nil {
+		t.Error(err)
+	}
+	// A panel added meanwhile stays put (TESS-8).
+	c = grid(t, "b 1 0 1 1", "a 0 1 2 1")
+	if err := c.SetEnabled("b", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Add("c", "clock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetEnabled("b", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := places(c), "b 1 0 1 1, a 0 1 2 1, c 0 0 1 1"; got != want {
+		t.Errorf("enabled after Add: %s, want %s", got, want)
+	}
+	// The rows the file leaves free stay free.
 	c = grid(t, "a 0 0 1 1", "b 0 10 1 1", "c 0 20 1 1")
 	if err := c.SetEnabled("b", false); err != nil {
 		t.Fatal(err)
@@ -208,11 +218,24 @@ func TestSetEnabled(t *testing.T) {
 	if err := c.SetEnabled("b", true); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := places(c), "a 0 0 1 1, b 0 1 1 1, c 0 2 1 1"; got != want {
+	if got, want := places(c), "a 0 0 1 1, b 0 10 1 1, c 0 20 1 1"; got != want {
 		t.Errorf("enabled between: %s, want %s", got, want)
 	}
 	if err := c.SetEnabled("gone", true); !errors.Is(err, ErrNoPanel) {
 		t.Errorf("SetEnabled(gone) = %v, want ErrNoPanel", err)
+	}
+}
+
+func TestSetEnabledRefusesPastTheLastRow(t *testing.T) {
+	c := grid(t, "a 0 0 1 1", fmt.Sprintf("b 0 1 1 %d", maxRows-1))
+	if err := c.SetEnabled("a", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Place("b", 0, 0, 1, maxRows); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetEnabled("a", true); err == nil {
+		t.Errorf("SetEnabled = %s, want an error", places(c))
 	}
 }
 
@@ -234,6 +257,15 @@ func TestAdd(t *testing.T) {
 	if id := c.NewID("notes"); id != "notes" {
 		t.Errorf("NewID = %q, want notes", id)
 	}
+	// A gap left free is filled first.
+	c = grid(t, "a 1 1 1 1")
+	if err := c.Add("g", "clock"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := places(c), "a 1 1 1 1, g 0 0 1 1"; got != want {
+		t.Errorf("Add into a gap = %s, want %s", got, want)
+	}
+	c = grid(t, "clock 0 0 1 2", "b 1 0 1 1", "clock-2 1 1 1 1")
 	// A full grid gets a new row.
 	if err := c.Add("full", "clock"); err != nil {
 		t.Fatal(err)
