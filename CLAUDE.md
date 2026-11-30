@@ -328,3 +328,17 @@ local `pre-commit`/`pre-push` hooks reject it. Each change goes on its own
 branch, in a worktree that sits beside `main/`, and lands through a PR.
 PRs land as squash or merge commits; rebase merging is off on GitHub,
 so `HEAD~1` on `main` is always the previous `main` (CI relies on this).
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in itsaplan as the `TESS` project, through the `itsaplan` MCP server; GitHub is code only. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), as itsaplan labels in `TESS`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, created when first needed. See `docs/agents/domain.md`.
