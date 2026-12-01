@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"image"
 	"math/rand/v2"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1452,8 +1451,8 @@ func TestLandingMatchesCommit(t *testing.T) {
 			a := Action{Kind: ActionPlace, Panel: fmt.Sprint("p", r.IntN(len(cfg.Panels)))}
 			if r.IntN(2) == 0 {
 				columns = 1 + r.IntN(cfg.Grid.Columns-1)
-				a.Columns = columns
 			}
+			a.Columns = cfg.ArrangementFor(columns)
 			a.Cell = Cell{ID: a.Panel, X: r.IntN(columns), Y: r.IntN(8), W: 1 + r.IntN(columns), H: 1 + r.IntN(3)}
 			got, refused := landing(cfg, a, columns)
 			commit, _, err := config.Edit(cfg, a.Change())
@@ -1465,11 +1464,11 @@ func TestLandingMatchesCommit(t *testing.T) {
 	}
 }
 
-// The arrow keys' preview is the host's commit: for random key
-// sequences on random layouts, at any width, the config the grid's
-// preview ends at is the one the host reaches by making the actions it
-// sent, each carrying the columns shown, and a resize it sent changes
-// the panel's size.
+// The arrow keys send what the host makes as the grid foresaw: for
+// random key sequences on random layouts, at any width, each action
+// carries the arrangement the window shows, and each resize, made by
+// the host in turn, changes the panel's size and leaves it no smaller
+// than the least size, or than it was if that is less.
 func TestKeyActionsMatchCommit(t *testing.T) {
 	g := &Grid{}
 	for seed := range uint64(200) {
@@ -1497,22 +1496,26 @@ func TestKeyActionsMatchCommit(t *testing.T) {
 		}
 		fewest := image.Pt(1+r.IntN(2), 1+r.IntN(2))
 		var actions []Action
-		preview := g.keyActions(&actions, cfg, cellOf(cfg, id, columns), keys, fewest, columns)
+		g.keyActions(&actions, cfg, cellOf(cfg, id, columns), keys, fewest, columns)
 		commit := cfg
 		for _, a := range actions {
-			if want := shownIn(Action{}, cfg, columns).Columns; a.Columns != want {
+			if want := cfg.ArrangementFor(columns); a.Columns != want {
 				t.Fatalf("seed %d: %+v carries %d columns, want %d", seed, a, a.Columns, want)
 			}
 			was := cellOf(commit, id, columns)
 			if next, _, err := config.Edit(commit, a.Change()); err == nil {
 				commit = next
 			}
-			if now := cellOf(commit, id, columns); a.Kind == ActionResize && now.W == was.W && now.H == was.H {
+			if a.Kind != ActionResize {
+				continue
+			}
+			now := cellOf(commit, id, columns)
+			if now.W == was.W && now.H == was.H {
 				t.Fatalf("seed %d: %+v sent, but changes no size", seed, a)
 			}
-		}
-		if !reflect.DeepEqual(preview, commit) {
-			t.Fatalf("seed %d, keys %v at %d columns: preview %v, commit %v", seed, keys, columns, cellOf(preview, id, columns), cellOf(commit, id, columns))
+			if now.W < min(fewest.X, was.W) || now.H < min(fewest.Y, was.H) {
+				t.Fatalf("seed %d: %+v takes %v below %v, from %v", seed, a, now, fewest, was)
+			}
 		}
 	}
 }

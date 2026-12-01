@@ -62,9 +62,10 @@ func changeFor(a ui.Action, cfg config.Config) config.Change {
 
 // changeIn is changeFor without the check of the layout shown.
 func changeIn(a ui.Action, cfg config.Config) config.Change {
+	if change := a.Change(); change != nil {
+		return change
+	}
 	switch a.Kind {
-	case ui.ActionPlace, ui.ActionStep, ui.ActionResize:
-		return a.Change()
 	case ui.ActionUnarrange:
 		return func(c *config.Config) error {
 			c.Unarrange(a.Columns)
@@ -118,7 +119,7 @@ func changeIn(a ui.Action, cfg config.Config) config.Change {
 // Update, so edits made to the file meanwhile are kept and a file that
 // does not parse is left alone. Changes are numbered in that order; a
 // config read from the file with read lacks those after the number it
-// comes with, which the window applies to it again.
+// comes with, which the window makes to it again.
 type layoutSaver struct {
 	path       string
 	done       chan error // a failed save's error
@@ -412,7 +413,7 @@ func (w *windowConfig) warnContrast() {
 // to read.
 const contrastToast = "contrast"
 
-// change applies the layout change a asks for at once, and saves it,
+// change makes the layout change a asks for at once, and saves it,
 // and reports whether it changed the grid shown. One that does not is
 // not saved, since a save drops the file's comments. A reload waiting
 // is taken first, and none applied until this change is, so the

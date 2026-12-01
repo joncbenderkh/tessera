@@ -318,3 +318,35 @@ func TestInArrangementNoMoveArrangesNothing(t *testing.T) {
 		t.Errorf("arranged by a step that moved nothing: %v", c.Spots(2))
 	}
 }
+
+// PanelAt is a panel where At puts it: on the grid itself at full
+// width, where the panels flow at fewer columns.
+func TestPanelAt(t *testing.T) {
+	c := four(t)
+	for _, tt := range []struct {
+		columns int
+		want    Spot
+	}{
+		{4, Spot{2, 0, 2, 2}},
+		{5, Spot{2, 0, 2, 2}},
+		{2, Spot{0, 1, 2, 2}},
+	} {
+		if p, ok := c.PanelAt(tt.columns, "b"); !ok || p.spot() != tt.want {
+			t.Errorf("at %d columns: b at %v, %t; want %v", tt.columns, p.spot(), ok, tt.want)
+		}
+	}
+	if _, ok := c.PanelAt(2, "gone"); ok {
+		t.Error("a panel the layout lacks was found")
+	}
+}
+
+// A window that shows all the grid's columns changes the grid itself;
+// one that shows fewer, the arrangement for that many.
+func TestArrangementFor(t *testing.T) {
+	c := four(t)
+	for columns, want := range map[int]int{1: 1, 3: 3, 4: 0, 6: 0} {
+		if got := c.ArrangementFor(columns); got != want {
+			t.Errorf("ArrangementFor(%d) = %d, want %d", columns, got, want)
+		}
+	}
+}

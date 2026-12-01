@@ -123,7 +123,7 @@ dialogs). Edit mode must be able to re-enable any disabled panel.
   (`schema.go`). Every change to a config, from the window, its
   preview, a reload's replay or a save, goes through `Edit`
   (`edit.go`), which copies the config, validates the result and says
-  whether it changed; mutators change the copy in place.
+  whether it changed; each Change alters the copy in place.
 - `internal/ui`: the host-owned UI drawn with Gio: the window header
   and its status's list of the panels needing attention (`status.go`),
   the grid and its tiles (placement in `Arrange`, the menu, the

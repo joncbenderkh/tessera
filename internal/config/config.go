@@ -391,10 +391,10 @@ var ErrChanged = errors.New("the file changed while it was being updated")
 // change leaves the config as it was, the file is not rewritten, since
 // a save drops its comments. If the file's contents change meanwhile,
 // Update leaves it alone and returns ErrChanged, so an edit made in an
-// editor is not lost. A save or a replacement that keeps the contents is no change,
-// since the watcher reports none and the edit would be lost unsaved.
-// The check runs just before the final rename, which narrows the
-// window for losing such an edit but cannot close it.
+// editor is not lost. A save or a replacement that keeps the contents
+// is no change, since the watcher reports none and the edit would be
+// lost unsaved. The check runs just before the final rename, which
+// narrows the window for losing such an edit but cannot close it.
 func Update(path string, change Change) error {
 	data, err := os.ReadFile(path)
 	if err != nil {

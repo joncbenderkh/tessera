@@ -5,7 +5,7 @@ A desktop dashboard: a window of panels, each drawn from a plugin's views, laid 
 ## Language
 
 **Change**:
-One alteration of the config that the host makes: a move, a resize, an enable, a new layout or new settings from the window, or the theme from the header. Those from the window are applied to the shown config at once and saved to the file in the background; the theme is shown by the window and only saved.
+One alteration of the config that the host makes: a move, a resize, an enable, a new layout or new settings from the window, or the theme from the header. Those from the window are made to the shown config at once and saved to the file in the background; the theme is shown by the window and only saved.
 _Avoid_: mutation; "layout change" for one that alters settings
 
 **Edit**:

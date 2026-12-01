@@ -106,7 +106,7 @@ func CheckLayoutName(name string) error {
 
 // validateLayouts checks the layouts' names and the grid and panels of
 // each one not shown; Validate checks those of the one shown.
-func (c Config) validateLayouts(checked settingsChecked) []error {
+func (c Config) validateLayouts(skip alreadyValid) []error {
 	if len(c.Layouts) == 0 {
 		if c.Layout != "" {
 			return []error{fmt.Errorf("layout %q: the file has no layouts", c.Layout)}
@@ -124,7 +124,7 @@ func (c Config) validateLayouts(checked settingsChecked) []error {
 		}
 		seen[l.Name] = true
 		if l.Name != c.Layout {
-			for _, err := range validateGrid(l.Grid, l.Panels, func(p Panel) bool { return checked(l.Name, p) }) {
+			for _, err := range validateGrid(l.Grid, l.Panels, func(p Panel) bool { return skip(l.Name, p) }) {
 				errs = append(errs, fmt.Errorf("layout %q: %w", l.Name, err))
 			}
 		}
@@ -202,11 +202,35 @@ func clonePanels(panels []Panel) []Panel {
 			out[i].Enabled = &on
 		}
 		out[i].Narrow = maps.Clone(p.Narrow)
-		if p.Settings != nil {
-			out[i].Settings = Settings(plainSettings(map[string]any(p.Settings)).(map[string]any))
-		}
+		out[i].Settings = cloneSetting(p.Settings).(Settings)
 	}
 	return out
+}
+
+// cloneSetting is a copy of v sharing no maps or lists with it, each of
+// the same type, nil where v's is, so it compares equal to v.
+func cloneSetting(v any) any {
+	switch v := v.(type) {
+	case Settings:
+		return Settings(cloneSetting(map[string]any(v)).(map[string]any))
+	case map[string]any:
+		if v != nil {
+			out := make(map[string]any, len(v))
+			for k, x := range v {
+				out[k] = cloneSetting(x)
+			}
+			return out
+		}
+	case []any:
+		if v != nil {
+			out := make([]any, len(v))
+			for i, x := range v {
+				out[i] = cloneSetting(x)
+			}
+			return out
+		}
+	}
+	return v
 }
 
 // RenameLayout names the layout shown name.

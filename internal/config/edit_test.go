@@ -109,6 +109,24 @@ func TestEditChecksChangedSettingsOnly(t *testing.T) {
 	}
 }
 
+// TestEditNoOpKeepsSettings: a change that alters nothing is not a
+// change, whatever the settings hold: the copy keeps each value's type,
+// and nil where it was nil.
+func TestEditNoOpKeepsSettings(t *testing.T) {
+	for name, s := range map[string]Settings{
+		"nested settings": {"n": Settings{"x": "y"}},
+		"nil list":        {"l": []any(nil)},
+		"nil map":         {"m": map[string]any(nil)},
+		"nested list":     {"l": []any{map[string]any{"x": []any{"y"}}}},
+	} {
+		c := four(t)
+		c.Panels[0].Settings = s
+		if _, changed, err := Edit(c, func(*Config) error { return nil }); err != nil || changed {
+			t.Errorf("%s: a change that alters nothing: changed %t, %v", name, changed, err)
+		}
+	}
+}
+
 // BenchmarkEdit is a drag's frame: a move on 30 panels with long
 // settings, in two layouts. Edit checks no settings the move leaves
 // alone, so it stays well under a millisecond however long they are.

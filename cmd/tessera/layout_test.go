@@ -644,10 +644,11 @@ func TestChangeRenameTellsThePlugins(t *testing.T) {
 	}
 }
 
-// The grid previews a move as the host commits it: for random drags,
-// steps and resizes, at random widths, on layouts with arrangements,
-// the config the preview's Edit gives is the one the host's gives.
-func TestPreviewMatchesCommit(t *testing.T) {
+// changeFor adds to a move only its origin layout: while that layout
+// is shown, for random drags, steps and resizes, at random widths, on
+// layouts with arrangements, it makes the change a.Change makes, which
+// the grid previews.
+func TestChangeForAddsOnlyOrigin(t *testing.T) {
 	for seed := range uint64(200) {
 		r := rand.New(rand.NewPCG(seed, 14))
 		cfg := config.Default()
