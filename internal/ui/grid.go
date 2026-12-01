@@ -603,7 +603,8 @@ func cellOf(cfg config.Config, id string, columns int) Cell {
 // the panel. A change the host would refuse, as past the last row,
 // leaves the layout as it was; a resize that changes nothing, so, or
 // at the grid's edge, is dropped. It returns cfg as the keys leave it,
-// which the host's config is once it has made the actions added.
+// which the host's config is once it has made the actions added; the
+// grid needs only the actions, and tests check the two agree.
 func (g *Grid) keyActions(actions *[]Action, cfg config.Config, c Cell, keys []Action, fewest image.Point, columns int) config.Config {
 	for _, a := range keys {
 		a.Panel = c.ID

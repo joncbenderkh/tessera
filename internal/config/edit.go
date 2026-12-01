@@ -10,9 +10,10 @@ import (
 
 // Change is a change to a config, as edit mode, the Configure dialog or
 // the header's layout menu asks for. It changes the config it is given
-// in place, and returns why it cannot be made, if it cannot. Run
-// through Edit, it is given a copy that shares nothing with any other
-// config.
+// in place, and returns why it cannot be made, if it cannot; it may
+// have changed part of the config by then. Run through Edit, it is
+// given a copy that shares nothing with any other config, which Edit
+// drops if the change fails.
 type Change func(*Config) error
 
 // Edit is c with change made to it, and whether that changed anything.
