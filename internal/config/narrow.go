@@ -19,6 +19,9 @@ type Spot struct {
 
 func (p Panel) spot() Spot { return Spot{p.X, p.Y, p.W, p.H} }
 
+// panel is a panel at s, for checking what it overlaps.
+func (s Spot) panel() Panel { return Panel{X: s.X, Y: s.Y, W: s.W, H: s.H} }
+
 // Arranged reports whether the layout shown has an arrangement of its
 // own for a window that shows columns of its grid's columns: whether a
 // panel, enabled or not, has a spot for that many. One whose panels
@@ -105,23 +108,65 @@ func (c Config) At(columns int) Config {
 	return v
 }
 
-// InArrangement applies change to the layout shown as a window that
+// PanelAt is panel id as a window that shows columns of the grid's
+// columns places it (see At), and whether the layout shown has it.
+func (c Config) PanelAt(columns int, id string) (Panel, bool) {
+	v := c.At(columns)
+	i := slices.IndexFunc(v.Panels, func(p Panel) bool { return p.ID == id })
+	if i < 0 {
+		return Panel{}, false
+	}
+	return v.Panels[i], true
+}
+
+// WholeGrid is the arrangement a window that shows all the grid's
+// columns changes, as ForColumns takes it: the grid itself.
+const WholeGrid = 0
+
+// ArrangementFor is the arrangement a window that shows columns of the
+// grid's columns changes, as ForColumns takes it: columns, or
+// WholeGrid if that is all of them.
+func (c Config) ArrangementFor(columns int) int {
+	if columns >= c.Grid.Columns {
+		return WholeGrid
+	}
+	return columns
+}
+
+// ForColumns is change, as a window that shows columns of the grid's
+// columns makes it: in the arrangement for that many (see
+// InArrangement), or to the grid itself if columns is WholeGrid. Made
+// for fewer, it is refused if the grid no longer has more columns than
+// that: the panels a window that wide shows are not those it saw.
+func ForColumns(columns int, change Change) Change {
+	if columns == WholeGrid {
+		return change
+	}
+	return func(c *Config) error {
+		if columns >= c.Grid.Columns {
+			return fmt.Errorf("the grid no longer has more than %d columns", columns)
+		}
+		return c.InArrangement(columns, change)
+	}
+}
+
+// InArrangement makes change to the layout shown as a window that
 // shows columns of the grid's columns has it (see At), and keeps where
 // that leaves each enabled panel as the arrangement for that many: a
 // change in a narrower window arranges it alone. For all the columns,
-// it applies change to c.
-func (c *Config) InArrangement(columns int, change func(*Config) error) error {
+// it makes change to c itself.
+func (c *Config) InArrangement(columns int, change Change) error {
 	return c.inArrangement(columns, change, func(Panel) bool { return true })
 }
 
 // inArrangement is InArrangement keeping the spots only of the enabled
 // panels keep reports, by the panel before the change.
-func (c *Config) inArrangement(columns int, change func(*Config) error, keep func(Panel) bool) error {
-	if columns >= c.Grid.Columns {
-		return change(c)
-	}
+func (c *Config) inArrangement(columns int, change Change, keep func(Panel) bool) error {
 	if columns < 1 {
 		return fmt.Errorf("a grid shown %d columns wide has no arrangement", columns)
+	}
+	if c.ArrangementFor(columns) == WholeGrid {
+		return change(c)
 	}
 	before := c.At(columns)
 	v := before
@@ -141,10 +186,8 @@ func (c *Config) inArrangement(columns int, change func(*Config) error, keep fun
 	}) {
 		return nil
 	}
-	c.Panels = slices.Clone(c.Panels)
 	for i := range c.Panels {
 		if p := &c.Panels[i]; p.IsEnabled() && keep(*p) {
-			p.Narrow = maps.Clone(p.Narrow)
 			if p.Narrow == nil {
 				p.Narrow = map[int]Spot{}
 			}
@@ -157,11 +200,9 @@ func (c *Config) inArrangement(columns int, change func(*Config) error, keep fun
 // Unarrange drops the layout shown's arrangement for a window that
 // shows columns of its grid's columns, so the panels flow there again.
 func (c *Config) Unarrange(columns int) {
-	c.Panels = slices.Clone(c.Panels)
 	for i := range c.Panels {
 		p := &c.Panels[i]
 		if _, ok := p.Narrow[columns]; ok {
-			p.Narrow = maps.Clone(p.Narrow)
 			delete(p.Narrow, columns)
 			if len(p.Narrow) == 0 {
 				p.Narrow = nil
@@ -187,7 +228,10 @@ func (c Config) Spots(columns int) map[string]Spot {
 // arrangement for columns: the Undo of Unarrange. Panels gone since
 // are left out. It is refused if any panel, enabled or not, has a spot
 // for that many again, as the panels were arranged for it since, or
-// the grid no longer has more columns.
+// the grid no longer has more columns, or if a spot it puts back now
+// overlaps another, as of a panel enabled since. A spot outside the
+// grid can only come from a grid changed since, which the first check
+// refuses; Validate catches any other.
 func (c *Config) RestoreArrangement(columns int, spots map[string]Spot) error {
 	if columns < 1 || columns >= c.Grid.Columns {
 		return fmt.Errorf("the grid no longer has more than %d columns", columns)
@@ -195,23 +239,23 @@ func (c *Config) RestoreArrangement(columns int, spots map[string]Spot) error {
 	if len(c.Spots(columns)) > 0 {
 		return fmt.Errorf("the panels have been arranged for %d columns again", columns)
 	}
-	was := c.Panels
-	c.Panels = slices.Clone(c.Panels)
+	var placed placements
 	for i := range c.Panels {
 		p := &c.Panels[i]
-		if s, ok := spots[p.ID]; ok {
-			p.Narrow = maps.Clone(p.Narrow)
-			if p.Narrow == nil {
-				p.Narrow = map[int]Spot{}
-			}
-			p.Narrow[columns] = s
+		s, ok := spots[p.ID]
+		if !ok {
+			continue
 		}
-	}
-	// A panel enabled since, as one disabled when the spots were
-	// dropped, can have a spot another took meanwhile.
-	if errs := validateNarrow(c.Grid, c.Panels, func(i int) string { return fmt.Sprintf("panel %q", c.Panels[i].ID) }); len(errs) > 0 {
-		c.Panels = was
-		return fmt.Errorf("the arrangement no longer fits: %w", errs[0])
+		if p.Narrow == nil {
+			p.Narrow = map[int]Spot{}
+		}
+		p.Narrow[columns] = s
+		if !p.IsEnabled() {
+			continue
+		}
+		if other, ok := placed.place(s.panel(), fmt.Sprintf("panel %q", p.ID)); ok {
+			return fmt.Errorf("the arrangement no longer fits: panel %q would overlap %s", p.ID, other)
+		}
 	}
 	return nil
 }
@@ -221,7 +265,7 @@ func (c *Config) RestoreArrangement(columns int, spots map[string]Spot) error {
 // no other spot for as many.
 func validateNarrow(g Grid, panels []Panel, name func(int) string) []error {
 	var errs []error
-	placed := map[int][]placement{}
+	placed := map[int]*placements{}
 	for i, p := range panels {
 		for _, n := range slices.Sorted(maps.Keys(p.Narrow)) {
 			s := p.Narrow[n]
@@ -249,11 +293,12 @@ func validateNarrow(g Grid, panels []Panel, name func(int) string) []error {
 			if !p.IsEnabled() {
 				continue
 			}
-			at := Panel{X: s.X, Y: s.Y, W: s.W, H: s.H}
-			if other, ok := overlapping(placed[n], at); ok {
+			if placed[n] == nil {
+				placed[n] = &placements{}
+			}
+			if other, ok := placed[n].place(s.panel(), name(i)); ok {
 				errs = append(errs, fmt.Errorf("%s overlaps %s there", where, other))
 			}
-			placed[n] = append(placed[n], placement{at, name(i)})
 		}
 	}
 	return errs

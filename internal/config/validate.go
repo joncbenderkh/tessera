@@ -30,13 +30,23 @@ const (
 // receive exactly; checking them against each plugin's config schema
 // needs its handshake.
 func (c Config) Validate() error {
+	return c.validate(func(string, Panel) bool { return false })
+}
+
+// alreadyValid reports whether panel p's settings, in the layout named
+// layout, are known to be valid already, so Validate need not check
+// them again.
+type alreadyValid func(layout string, p Panel) bool
+
+// validate is Validate, skipping the settings skip reports.
+func (c Config) validate(skip alreadyValid) error {
 	var errs []error
 	if c.Version != SchemaVersion {
 		errs = append(errs, fmt.Errorf("version %d is not supported (want %d)", c.Version, SchemaVersion))
 	}
 	errs = append(errs, c.validateThemes()...)
-	errs = append(errs, c.validateLayouts()...)
-	for _, err := range validateGrid(c.Grid, c.Panels) {
+	errs = append(errs, c.validateLayouts(skip)...)
+	for _, err := range validateGrid(c.Grid, c.Panels, func(p Panel) bool { return skip(c.ShownLayout(), p) }) {
 		if len(c.Layouts) > 0 {
 			err = fmt.Errorf("layout %q: %w", c.Layout, err)
 		}
@@ -45,8 +55,9 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// validateGrid checks a layout's grid and its panels.
-func validateGrid(g Grid, panels []Panel) []error {
+// validateGrid checks a layout's grid and its panels, but not the
+// settings of those skip reports.
+func validateGrid(g Grid, panels []Panel, skip func(Panel) bool) []error {
 	var errs []error
 	c := Config{Grid: g, Panels: panels}
 	if c.Grid.Columns < 1 || c.Grid.Columns > maxColumns {
@@ -57,7 +68,7 @@ func validateGrid(g Grid, panels []Panel) []error {
 	}
 
 	seen := make(map[string]bool, len(c.Panels))
-	var placed []placement
+	var placed placements
 	for i, p := range c.Panels {
 		name := fmt.Sprintf("panels[%d]", i)
 		if p.ID != "" {
@@ -80,8 +91,10 @@ func validateGrid(g Grid, panels []Panel) []error {
 				errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			}
 		}
-		if err := checkSettings(p.Settings, "settings"); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		if !skip(p) {
+			if err := checkSettings(p.Settings, "settings"); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			}
 		}
 		if p.W < 1 || p.H < 1 {
 			errs = append(errs, fmt.Errorf("%s: w and h must be at least 1, got %dx%d", name, p.W, p.H))
@@ -104,10 +117,9 @@ func validateGrid(g Grid, panels []Panel) []error {
 		if !p.IsEnabled() {
 			continue
 		}
-		if other, ok := overlapping(placed, p); ok {
+		if other, ok := placed.place(p, name); ok {
 			errs = append(errs, fmt.Errorf("%s overlaps %s", name, other))
 		}
-		placed = append(placed, placement{p, name})
 	}
 	return append(errs, validateNarrow(c.Grid, c.Panels, func(i int) string {
 		if id := c.Panels[i].ID; id != "" {
@@ -159,13 +171,18 @@ type placement struct {
 	name string
 }
 
-// overlapping returns the name of the first placed panel whose rectangle
-// intersects p's.
-func overlapping(placed []placement, p Panel) (string, bool) {
-	for _, q := range placed {
-		if p.X < q.X+q.W && q.X < p.X+p.W && p.Y < q.Y+q.H && q.Y < p.Y+p.H {
-			return q.name, true
+// placements are the panels placed so far, each named as errors name it.
+type placements []placement
+
+// place adds p, named name, to ps, and returns the name of the first
+// panel placed before it that p overlaps, if any.
+func (ps *placements) place(p Panel, name string) (other string, overlaps bool) {
+	for _, q := range *ps {
+		if p.overlaps(q.Panel) {
+			other, overlaps = q.name, true
+			break
 		}
 	}
-	return "", false
+	*ps = append(*ps, placement{p, name})
+	return other, overlaps
 }

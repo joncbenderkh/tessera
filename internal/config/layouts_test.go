@@ -216,7 +216,7 @@ func TestInsertLayoutUndoesDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := c
+	want := c.clone()
 	l, at := c.Shown()
 	if l.Name != "Focus" || at != 1 || l.Panels[0].ID != "notes" {
 		t.Fatalf("Shown = %+v, %d", l, at)

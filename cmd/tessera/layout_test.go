@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +20,12 @@ import (
 	"github.com/joncbenderkh/tessera/internal/config"
 	"github.com/joncbenderkh/tessera/internal/ui"
 )
+
+// edited is cfg with change made to it through config.Edit.
+func edited(cfg config.Config, change config.Change) (config.Config, error) {
+	next, _, err := config.Edit(cfg, change)
+	return next, err
+}
 
 func layoutConfig() config.Config {
 	c := config.Default()
@@ -120,7 +128,7 @@ func TestLayoutSaverWritesInOrder(t *testing.T) {
 	var order []int
 	release := make(chan struct{})
 	s := &layoutSaver{done: make(chan error, 1), invalidate: func() {},
-		write: func(_ string, change layoutChange) error {
+		write: func(_ string, change config.Change) error {
 			<-release
 			var c config.Config
 			err := change(&c)
@@ -167,7 +175,7 @@ func TestLayoutSaverWritesInOrder(t *testing.T) {
 // kept for one.
 func TestLayoutSaverUnwatched(t *testing.T) {
 	s := &layoutSaver{done: make(chan error, 1), invalidate: func() {},
-		write: func(string, layoutChange) error { return nil }}
+		write: func(string, config.Change) error { return nil }}
 	s.save(func(*config.Config) error { return nil })
 	s.unwatch()
 	s.save(func(*config.Config) error { return nil })
@@ -228,11 +236,11 @@ func TestLayoutSaverReadsInStep(t *testing.T) {
 	release := make(chan struct{}, 1)
 	release <- struct{}{}
 	s := &layoutSaver{path: path, done: make(chan error, 1), invalidate: func() {}}
-	s.write = func(path string, change layoutChange) error {
+	s.write = func(path string, change config.Change) error {
 		<-release
 		return config.Update(path, change)
 	}
-	disable := func(id string) layoutChange {
+	disable := func(id string) config.Change {
 		return changeFor(ui.Action{Kind: ui.ActionDisable, Panel: id}, layoutConfig())
 	}
 	s.save(disable("a"))
@@ -326,8 +334,8 @@ func TestWatchReadsThroughTheSaver(t *testing.T) {
 // later ones on it.
 func TestLayoutSaverReplay(t *testing.T) {
 	s := &layoutSaver{done: make(chan error, 1), invalidate: func() {},
-		write: func(string, layoutChange) error { return nil }}
-	disable := func(id string) layoutChange {
+		write: func(string, config.Change) error { return nil }}
+	disable := func(id string) config.Change {
 		return changeFor(ui.Action{Kind: ui.ActionDisable, Panel: id}, layoutConfig())
 	}
 	s.save(disable("a"))
@@ -342,22 +350,6 @@ func TestLayoutSaverReplay(t *testing.T) {
 	}
 	if n := len(s.since(0)); n != 1 {
 		t.Errorf("%d changes kept, want change 2 alone", n)
-	}
-}
-
-func TestSameGrid(t *testing.T) {
-	cfg := layoutConfig()
-	gap := layoutConfig()
-	gap.Panels[1].Y = 5
-	moved := layoutConfig()
-	moved.Panels[0].X = 1
-	for _, tc := range []struct {
-		next config.Config
-		want bool
-	}{{cfg, true}, {gap, false}, {moved, false}} {
-		if got := sameGrid(cfg, tc.next); got != tc.want {
-			t.Errorf("sameGrid(%v) = %t, want %t", tc.next.Panels, got, tc.want)
-		}
 	}
 }
 
@@ -436,11 +428,11 @@ func TestWindowConfigChange(t *testing.T) {
 func TestChangeForLayouts(t *testing.T) {
 	apply := func(cfg config.Config, a ui.Action) config.Config {
 		t.Helper()
-		next, err := edited(cfg, changeFor(a, cfg))
+		next, changed, err := config.Edit(cfg, changeFor(a, cfg))
 		if err != nil {
 			t.Fatalf("%v: %v", a, err)
 		}
-		if sameGrid(cfg, next) {
+		if !changed {
 			t.Errorf("%v: no change seen", a)
 		}
 		return next
@@ -595,7 +587,7 @@ func TestChangeForRestoreArrangement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sameGrid(back, arranged) {
+	if !reflect.DeepEqual(back, arranged) {
 		t.Errorf("restored %+v, want %+v", back.Panels, arranged.Panels)
 	}
 	if _, err := edited(back, changeFor(undo, back)); err == nil {
@@ -649,5 +641,74 @@ func TestChangeRenameTellsThePlugins(t *testing.T) {
 	w.layouts.wait()
 	if want := []string{"renamed Default Home", "apply Home"}; !slices.Equal(calls, want) {
 		t.Errorf("calls %v, want %v", calls, want)
+	}
+}
+
+// changeFor adds to a move only its origin layout: while that layout
+// is shown, for random drags, steps and resizes, at random widths, on
+// layouts with arrangements, it makes the change a.Change makes, which
+// the grid previews.
+func TestChangeForAddsOnlyOrigin(t *testing.T) {
+	for seed := range uint64(200) {
+		r := rand.New(rand.NewPCG(seed, 14))
+		cfg := config.Default()
+		cfg.Grid.Columns = 2 + r.IntN(5)
+		for i := range 2 + r.IntN(6) {
+			id := fmt.Sprint("p", i)
+			if next, err := edited(cfg, func(c *config.Config) error { return c.Add(id, "clock") }); err == nil {
+				cfg = next
+			}
+		}
+		for range 30 {
+			a := ui.Action{Panel: fmt.Sprint("p", r.IntN(len(cfg.Panels)))}
+			switch r.IntN(3) {
+			case 0:
+				a.Kind = ui.ActionPlace
+				a.Cell = ui.Cell{ID: a.Panel, X: r.IntN(cfg.Grid.Columns), Y: r.IntN(8), W: 1 + r.IntN(3), H: 1 + r.IntN(3)}
+			case 1:
+				a.Kind, a.Step = ui.ActionStep, image.Pt(r.IntN(3)-1, r.IntN(3)-1)
+			default:
+				a.Kind, a.Step = ui.ActionResize, image.Pt(r.IntN(3)-1, r.IntN(3)-1)
+			}
+			if r.IntN(2) == 0 {
+				a.Columns = 1 + r.IntN(cfg.Grid.Columns-1)
+			}
+			preview, pChanged, pErr := config.Edit(cfg, a.Change())
+			a.Origin = cfg.ShownLayout()
+			commit, cChanged, cErr := config.Edit(cfg, changeFor(a, cfg))
+			if pChanged != cChanged || (pErr == nil) != (cErr == nil) || !reflect.DeepEqual(preview, commit) {
+				t.Fatalf("seed %d, %+v: preview %t %v, commit %t %v", seed, a, pChanged, pErr, cChanged, cErr)
+			}
+			cfg = commit
+		}
+	}
+}
+
+// A change that would leave the config invalid is refused before the
+// window or the plugins get it, and nothing is saved.
+func TestChangeRefusesAnInvalidResult(t *testing.T) {
+	cfg := layoutConfig() // a 0 0, b 0 1, on 4 columns
+	// A spot for 2 columns at column 5, which RestoreArrangement takes
+	// and only Validate refuses.
+	spots := map[string]config.Spot{"a": {X: 5, Y: 0, W: 1, H: 1}}
+	applied, saved := false, false
+	w := &windowConfig{
+		cfg:     cfg,
+		theme:   config.ThemeDark,
+		reloads: make(chan reload, 1),
+		layouts: &layoutSaver{done: make(chan error, 1), invalidate: func() {},
+			write: func(string, config.Change) error { saved = true; return nil }},
+		themes: &themeSaver{},
+		toast:  &ui.Toaster{},
+		apply:  func(config.Config) { applied = true },
+		redraw: func() {},
+	}
+	ok, err := w.tryChange(ui.Action{Kind: ui.ActionRestoreArrangement, Columns: 2, Spots: &spots, Origin: config.DefaultLayout})
+	w.layouts.wait()
+	if ok || err == nil || !strings.Contains(err.Error(), "does not fit 2 columns") {
+		t.Errorf("tryChange = %t, %v, want refused by Validate", ok, err)
+	}
+	if applied || saved || !reflect.DeepEqual(w.cfg, cfg) {
+		t.Errorf("applied %t, saved %t, config %+v: want none and the config as it was", applied, saved, w.cfg.Panels)
 	}
 }
